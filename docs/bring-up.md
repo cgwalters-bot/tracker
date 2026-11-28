@@ -600,20 +600,20 @@ do not install on the fork. File presence is not evidence of activation.
   operator issue 1 and holds/usage on bot-ops issue 1. Session publication stays
   on the issue in [session.json](../.github/agentic-job/session.json). Do not
   replace all occurrences of `tracker` or recreate issues at the destination.
-  This also applies to **new** staged work. With `notifications` enabled, the
-  [pinned pass](https://github.com/cgwalters-forge/agent-board/blob/87e1e3efbc040074eb65d4ba4c3611527aec8dc7/crates/board-forge/src/pass.rs#L5876-L5884)
-  uses `dispatchRepo` as the staging fallback for topic-admitted forks with
-  issues disabled, such as `cgwalters-forge/rhel-bootc-examples`. Changing the
-  dispatch route alone sends new issues and their receipts to infra; changing
-  it back does not move them. The [triage brief](https://github.com/cgwalters-forge/agent-board/blob/87e1e3efbc040074eb65d4ba4c3611527aec8dc7/crates/board-forge/src/pass.rs#L10085-L10098)
-  also takes its tracker filing destination from `dispatchRepo`. So does the
-  operator-comment [tracking issue](https://github.com/cgwalters-forge/agent-board/blob/87e1e3efbc040074eb65d4ba4c3611527aec8dc7/crates/board-forge/src/poll/comments.rs#L2332-L2340)
-  for any repository without a `notification_intake` route, such as
-  non-bot PRs and threads outside our own space: new tracking issues and
-  copied comments would land on infra, and searches for existing ones
-  would miss tracker. Keep cutover offline until intake staging, tracking
-  issues and triage filing use tracker independently of dispatch in both
-  directions.
+  This also applies to **new** staged work. The
+  [pinned pass](https://github.com/cgwalters-forge/agent-board/blob/fedd059e0dca8bb23c4f162330e9626ed4e58ebb/crates/board-forge/src/pass.rs#L2186-L2190)
+  files in `trackingRepo`, else `dispatchRepo`: the staging fallback for
+  topic-admitted forks with issues disabled, such as
+  `cgwalters-forge/rhel-bootc-examples`, the triage brief's tracker filing
+  destination, and the operator-comment tracking issues and copied comments
+  for any repository without a `notification_intake` route, such as non-bot
+  PRs and threads outside our own space. [pass.json](../.github/pass.json)
+  sets `trackingRepo` to tracker, so changing `dispatchRepo` in either
+  direction leaves new issues, receipts and searches for existing tracking
+  issues on tracker. CI checks the setting offline against that rule, not
+  the pinned binary, so re-read it when moving the pin. Keep `trackingRepo`
+  through cutover and rollback: without it, changing the dispatch route alone
+  would send new issues to infra, and changing it back would not move them.
 
 ### Caller inventory
 

@@ -4,6 +4,7 @@
   "bot": "cgwalters-bot",
   "dispatchRepo": "cgwalters-forge/tracker",
   "dispatchWorkflow": "dispatch.yml",
+  "trackingRepo": "cgwalters-forge/tracker",
   "fixBounds": ["agentic-job/fix.toml", "agentic-job/midstream-fix.toml"],
   "follow": [
     {"org": "cgwalters-forge", "forks": true},
