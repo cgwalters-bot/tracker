@@ -1591,7 +1591,7 @@ bump-agent-board:
     status=$(jq -r .status <<< "$compare")
     [[ $status == ahead ]] || { echo "::error::$head is $status of the pin $pin, not ahead"; exit 1; }
     title="workflows: Move agent-board to ${head:0:7}"
-    pr_branch=agent-board-pin
+    pr_branch=bot/agent-board-pin
     open=$(gh pr list --repo "$GITHUB_REPOSITORY" --author "$bot" --head "$pr_branch" --state open --json number,title --jq '.[0] // empty')
     if [[ $(jq -r '.title // ""' <<< "$open") == "$title" ]]; then echo "already proposed: $title"; exit 0; fi
     fork=$(gh api --paginate "repos/$GITHUB_REPOSITORY/forks" --jq ".[] | select(.owner.login == \"$bot\") | .full_name" | head -n1)

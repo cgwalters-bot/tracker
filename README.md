@@ -1405,10 +1405,10 @@ bump-agent-board`. The pass starts it when agent-board's main differs from the
 pin and has no pin PR yet; it also runs hourly as a fallback. When agent-board's
 main is ahead of the pin, all its check runs passed and its published binary
 passes the shared installer's verification, it opens or updates
-one pull request from the bot's fork (branch `agent-board-pin`) moving
+one pull request from the bot's fork (branch `bot/agent-board-pin`) moving
 every pin to it and listing the commits in between. The review and the
-pass handle it like any bot PR. It is off
-unless the repository variable `AGENT_BOARD_PIN` is `enabled`, and uses
+pass handle it like any bot PR; the `bot/` prefix is what lets fix rounds push
+to it. It is off unless the repository variable `AGENT_BOARD_PIN` is `enabled`, and uses
 `CGWALTERS_BOT_PAT`, which needs the workflows permission on the fork.
 
 `just build-agent-board` retains its historical name and installs into
