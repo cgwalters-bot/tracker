@@ -1361,6 +1361,19 @@ jobs:
           AGENT_BOARD: ${{ runner.temp }}/agent-board/bin/agent-board
           # The bounds' and pass.json's organization rules read live metadata.
           GH_TOKEN: ${{ github.token }}
+      # The pinned pass files staged directions, triage filing and tracking
+      # issues in `trackingRepo`, else `dispatchRepo` (agent-board's
+      # Config::tracking_repo); `just test-pass-config` above has the pin
+      # accept the key. Moving dispatch alone must leave filing on tracker.
+      - name: Test issue filing is independent of the dispatch host
+        shell: node {0}
+        run: |
+          const assert = require('node:assert/strict');
+          const pass = JSON.parse(require('node:fs').readFileSync('.github/pass.json', 'utf8'));
+          const filing = config => config.trackingRepo ?? config.dispatchRepo;
+          for (const dispatchRepo of [pass.dispatchRepo, 'cgwalters-forge/infra']) {
+            assert.equal(filing({ ...pass, dispatchRepo }), 'cgwalters-forge/tracker', dispatchRepo);
+          }
       # Keep new scripts inline: deployment scripts and Justfile may only shrink.
       - name: Test checklist evaluation scoring
         shell: node {0}
