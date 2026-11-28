@@ -498,7 +498,7 @@ jobs:
           [[ $head =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no head for $source $branch"; exit 1; }
           if [[ $head == "$AGENT_BOARD_REV" ]]; then echo "the pin is $branch's head"; exit 0; fi
           title="workflows: Move agent-board to ${head:0:7}"
-          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --author "$bot" --head agent-board-pin --state open --json title --jq '.[0].title // ""')
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --author "$bot" --head bot/agent-board-pin --state open --json title --jq '.[0].title // ""')
           if [[ $open == "$title" ]]; then echo "already proposed: $title"; exit 0; fi
           GH_TOKEN=$DISPATCH_TOKEN gh workflow run agent-board-pin.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"
       - name: Summary
