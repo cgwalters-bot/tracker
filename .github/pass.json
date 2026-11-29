@@ -32,6 +32,7 @@
   "openPrCap": 12,
   "topDown": true,
   "requestShare": 60,
+  "requestWindow": {"passMinutes": 45, "floor": 1500},
   "reserveOperator": true,
   "state": ".state/pass.json",
   "reuseGraphqlItems": true,
