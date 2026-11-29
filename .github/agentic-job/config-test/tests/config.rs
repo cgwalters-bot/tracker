@@ -1552,7 +1552,7 @@ fn dispatch_forwards_optional_issue_repository_without_redirecting_work() {
     // Keep this dispatch-only pin separate from the review release train's
     // literal wrapper references, which it scans and rewrites in this file.
     let wrapper = "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml";
-    assert!(has_line(run, &format!("    uses: {wrapper}@1f423605a61b2144407adf9278b23ae9194dba08")));
+    assert!(has_line(run, &format!("    uses: {wrapper}@f2a95cf1fdff6b147c6ace786c9596f8cb8d13b0")));
     for line in [
         "      repo: ${{ inputs.repo }}",
         "      item: ${{ inputs.item }}",
@@ -1724,7 +1724,8 @@ fn dispatch_passes_the_run_only_a_configuration_from_its_closed_set() {
     let dispatch = dispatch();
     assert_eq!(
         indented(&dispatch, 6, &["config: "]),
-        ["      config: ${{ steps.config.outputs.config }}", "      config: ${{ needs.profile.outputs.config }}"]
+        // The bounds step's only config is the replay stage's literal path.
+        ["      config: ${{ steps.bounds.outputs.config || steps.config.outputs.config }}", "      config: ${{ needs.profile.outputs.config }}"]
     );
     assert!(has_lines(
         &dispatch,
@@ -1865,6 +1866,7 @@ fn general_bounds_keep_the_byte_limit_and_a_high_file_ceiling() {
         "recovery.toml",
         "session.toml",
         "implement-secondary.toml",
+        "replay-stage.toml",
         "comment.toml",
     ] {
         let bounds = toml_file(file);
@@ -1929,6 +1931,85 @@ fn secondary_dispatch_selection_is_opt_in_and_implement_only() {
                     "{activation:?} {kind} {repo}");
             }
         }
+    }
+}
+
+const REPLAY_STAGE: &str = "cgwalters-forge-stage/board-test";
+
+// The stage route changes only what replays and publishes: the target, the
+// native publisher and its labels, and the runner's replay authority.
+#[test]
+fn replay_stage_files_match_the_ordinary_route_but_for_replay() {
+    let mut expected = toml_file("dispatch.toml");
+    let exempt = expected.remove("unprotected_files").unwrap();
+    assert!(!strings(&exempt["repos"], "unprotected_files.repos").iter().any(|r| r.eq_ignore_ascii_case(REPLAY_STAGE)));
+    expected.insert("repos".into(), toml::Value::Array(vec![REPLAY_STAGE.into()]));
+    expected.insert("native_handlers".into(), toml::Value::Array(vec!["create_pull_request".into()]));
+    expected.get_mut("github").unwrap()["outputs"]["create_pull_request"].as_table_mut().unwrap()
+        .insert("allowed".into(), toml::Value::Array(vec!["documentation".into()]));
+    assert_eq!(toml_file("replay-stage.toml"), expected);
+    let mut runner = toml_file("hosted.toml");
+    let packages = runner.get_mut("setup").unwrap().as_table_mut().unwrap().remove("repo-packages").unwrap();
+    assert!(packages.get(REPLAY_STAGE).is_none() && packages.get("default").is_none());
+    runner.get_mut("commit").unwrap().as_table_mut().unwrap().insert("replay-redacted-endpoints".into(), true.into());
+    assert_eq!(toml_file("replay-stage-runner.toml"), runner);
+    // Production, fix, review, triage, session, midstream, experimental and
+    // secondary routes keep the gh-aw publisher and never replay.
+    for file in ["dispatch.toml", "fix.toml", "comment.toml", "recovery.toml", "session.toml", "midstream.toml",
+        "midstream-fix.toml", "implement-secondary.toml", "../../workflow/review.toml"] {
+        assert!(toml_file(file).get("native_handlers").is_none(), "{file}");
+    }
+    for file in ["hosted.toml", "acp-experiment.toml", "supervisor.toml"] {
+        assert!(!read(file).contains("replay-redacted-endpoints"), "{file}");
+    }
+}
+
+#[test]
+fn replay_stage_selection_is_opt_in_stage_implement_only_and_refuses_overrides() {
+    let workflow = dispatch();
+    assert_eq!(workflow.matches("REDACTED_REPLAY").count(), 2, "one trusted setting and its error, never an input");
+    assert!(has_line(&workflow, "          REPLAY: ${{ vars.REDACTED_REPLAY }}"));
+    assert!(has_line(&workflow, "      config: ${{ steps.bounds.outputs.config || steps.config.outputs.config }}"));
+    assert!(has_line(&workflow, "      config: ${{ needs.profile.outputs.config }}"));
+    let step = step_script("Resolve the bounds");
+    let hosted = [("CONFIG", "hosted"), ("RUNNER", "hosted"), ("AGENT_CONFIG", "")];
+    for activation in ["", "disabled", "stage", "enabled"] {
+        for repo in [REPLAY_STAGE, "CGWALTERS-FORGE-STAGE/Board-Test", "cgwalters-forge/tracker", "cgwalters-forge/bootc"] {
+            for kind in KINDS {
+                let midstream = repo == "cgwalters-forge/bootc";
+                let replay = activation == "enabled" && kind == "implement" && repo.eq_ignore_ascii_case(REPLAY_STAGE);
+                let allow = match kind {
+                    "triage" | "research" => "comment.toml",
+                    "session" => "session.toml",
+                    _ if midstream => "midstream.toml",
+                    _ if replay => "replay-stage.toml",
+                    _ => "dispatch.toml",
+                };
+                let fix = if midstream { "midstream-fix.toml" } else { "fix.toml" };
+                let config = if replay { "config=.github/agentic-job/replay-stage-runner.toml\n" } else { "" };
+                let mut env = vec![("KIND", kind), ("REPO", repo), ("REPLAY", activation), ("MIDSTREAM", if midstream { "true" } else { "false" })];
+                env.extend(hosted);
+                assert_eq!(run_step(&step, &env),
+                    Ok(format!("{config}allow=.github/agentic-job/{allow}\nfix-allow=.github/agentic-job/{fix}\n")),
+                    "{activation:?} {kind} {repo}");
+            }
+        }
+    }
+    // Fail closed on a runner or publication override the stage route would
+    // otherwise replace silently; with the route off, each keeps its own path.
+    for (key, value, ordinary) in [
+        ("CONFIG", "acp-experiment", "dispatch.toml"),
+        ("RUNNER", "bootc-vm", "dispatch.toml"),
+        ("RUNNER", "", "dispatch.toml"),
+        ("AGENT_CONFIG", ".github/agentic-job/hosted.toml", "dispatch.toml"),
+        ("SECONDARY", "enabled", "implement-secondary.toml"),
+    ] {
+        let mut env: Vec<_> = hosted.iter().copied().filter(|(k, _)| *k != key).collect();
+        env.extend([("KIND", "implement"), ("REPO", REPLAY_STAGE), ("MIDSTREAM", "false"), (key, value)]);
+        let refused = run_step(&step, &[env.as_slice(), &[("REPLAY", "enabled")]].concat()).unwrap_err();
+        assert!(refused.contains("REDACTED_REPLAY takes only the hosted config and runner"), "{key}={value}: {refused}");
+        assert_eq!(run_step(&step, &env),
+            Ok(format!("allow=.github/agentic-job/{ordinary}\nfix-allow=.github/agentic-job/fix.toml\n")), "{key}={value}");
     }
 }
 
@@ -2039,9 +2120,9 @@ fn check_secondary_batch(policy: &Value) {
 }
 
 /// A synthetic endpoint-redacted deletion through the trusted capture, check
-/// and apply's replay trial, with test-only opt-ins against a local repository:
-/// no forge, inference or credentials. The address is a reserved test name,
-/// never a deployment's.
+/// and apply's replay trial, with the stage route's bounds and runner
+/// configuration against a local repository: no forge, inference or
+/// credentials. The address is a reserved test name, never a deployment's.
 #[test]
 fn agentic_job_replays_a_redacted_endpoint_deletion_and_leaves_ordinary_patches_alone() {
     if !agentic_job_installed() {
@@ -2050,22 +2131,13 @@ fn agentic_job_replays_a_redacted_endpoint_deletion_and_leaves_ordinary_patches_
     const ADDRESS: &str = "inference.example.test:8443";
     const PLACEHOLDER: &str = "<inference-address>";
     const PATCH: &str = "aw-agent-run-7.patch";
-    // A literal in dispatch.toml; matching it needs no organization metadata.
-    const TARGET: &str = "cgwalters-forge-stage/board-test";
+    // A literal in the bounds; matching it needs no organization metadata.
+    const TARGET: &str = REPLAY_STAGE;
     let dir = temp_path("replay");
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
-    let write_toml = |name: &str, table: &toml::Table| {
-        let path = dir.join(name);
-        std::fs::write(&path, toml::to_string(table).unwrap()).unwrap();
-        path.to_string_lossy().into_owned()
-    };
-    let mut bounds = toml_file("dispatch.toml");
-    bounds.insert("native_handlers".into(), toml::Value::Array(vec!["create_pull_request".into()]));
-    let replay_bounds = write_toml("replay-bounds.toml", &bounds);
-    let mut runner = toml_file("hosted.toml");
-    runner["commit"].as_table_mut().unwrap().insert("replay-redacted-endpoints".into(), true.into());
-    let replay_runner = write_toml("replay-runner.toml", &runner);
+    let replay_bounds = path_of("replay-stage.toml");
+    let replay_runner = path_of("replay-stage-runner.toml");
     let git = |args: &[&str]| {
         let out = Command::new("git").arg("-C").arg(&repo)
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null"])
@@ -2102,13 +2174,16 @@ fn agentic_job_replays_a_redacted_endpoint_deletion_and_leaves_ordinary_patches_
     };
     let ordinary_bounds = path_of("dispatch.toml");
     let ordinary_runner = path_of("hosted.toml");
-    for (case, (bounds, runner, (patch, tree), replays)) in [
-        (&replay_bounds, &replay_runner, &deletion, true),
-        (&replay_bounds, &replay_runner, &ordinary, false),
-        (&ordinary_bounds, &ordinary_runner, &ordinary, false),
+    // The stage route's permitted label rides on both kinds of patch.
+    let labels = json!(["documentation"]);
+    for (case, (bounds, runner, (patch, tree), replays, labels)) in [
+        (&replay_bounds, &replay_runner, &deletion, true, &labels),
+        (&replay_bounds, &replay_runner, &ordinary, false, &labels),
+        (&replay_bounds, &replay_runner, &ordinary, false, &json!([])),
+        (&ordinary_bounds, &ordinary_runner, &ordinary, false, &json!([])),
         // The current route neither replays nor repairs: apply's plain trial
         // of the placeholder would fail as before.
-        (&ordinary_bounds, &ordinary_runner, &deletion, false),
+        (&ordinary_bounds, &ordinary_runner, &deletion, false, &json!([])),
     ].into_iter().enumerate() {
         let work = dir.join(format!("case-{case}"));
         let (out, checked) = (work.join("out"), work.join("checked"));
@@ -2134,7 +2209,14 @@ fn agentic_job_replays_a_redacted_endpoint_deletion_and_leaves_ordinary_patches_
             "--run-id", "7", "--output", &path("public-base.json")]).0);
         std::fs::write(out.join(PATCH), patch).unwrap();
         std::fs::write(out.join("base.json"), json!({"repo": TARGET, "ref": "main", "commit": base}).to_string()).unwrap();
-        std::fs::write(out.join("outputs.jsonl"), json!({"type": "create_pull_request", "title": "Change", "body": "Test.", "branch": "agent-run-7"}).to_string() + "\n").unwrap();
+        let request = |labels: &Value| {
+            let mut request = json!({"type": "create_pull_request", "title": "Change", "body": "Test.", "branch": "agent-run-7"});
+            if labels != &json!([]) {
+                request["labels"] = labels.clone();
+            }
+            std::fs::write(out.join("outputs.jsonl"), request.to_string() + "\n").unwrap();
+        };
+        request(labels);
         let outputs = out.to_string_lossy();
         let report = checked.join("report.json");
         assert!(run(&["collect", "--policy", &path("policy.json"), "--outputs", &outputs, "--collected", &path("collected.json")]).0);
@@ -2162,6 +2244,15 @@ fn agentic_job_replays_a_redacted_endpoint_deletion_and_leaves_ordinary_patches_
             tampered.push(b'\n');
             std::fs::write(checked.join(PATCH), tampered).unwrap();
             assert!(!run(&["replay-trial", "--checked", &checked.to_string_lossy()]).0);
+        }
+        if bounds == &replay_bounds {
+            // A label outside the stage list, here the one that starts
+            // board-test's review, is refused before anything is published.
+            request(&json!(["documentation", "agent-review"]));
+            assert!(run(&["collect", "--policy", &path("policy.json"), "--outputs", &outputs, "--collected", &path("collected.json")]).0);
+            let (ok, logs) = run(&["check", "--policy", &path("policy.json"), "--outputs", &outputs, "--collected", &path("collected.json"),
+                "--run-id", "7", "--base-secret-evidence", &path("public-base.json"), "--report", &report.to_string_lossy()]);
+            assert!(!ok && logs.contains(r#"label "agent-review""#) && logs.contains("outside the policy's label limits"), "case {case}: {logs}");
         }
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -3529,7 +3620,7 @@ fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_an
             let dispatch_wrapper = file == "dispatch.yml"
                 && uses.split_once('@')
                     .is_some_and(|(path, pin)| path == "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml"
-                         && pin == "1f423605a61b2144407adf9278b23ae9194dba08");
+                         && ["1f423605a61b2144407adf9278b23ae9194dba08", "f2a95cf1fdff6b147c6ace786c9596f8cb8d13b0"].contains(&pin));
             // These callers compose the harness directly: policy/check/apply and the
             // actions must run at one immutable source revision. Its workflow
             // test checks that all six pins agree.

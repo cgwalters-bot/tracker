@@ -752,24 +752,58 @@ acceptance blocker. Roll back by unsetting `MISCTOOL_SECONDARY`; cancel or
 inspect outstanding runs separately, and inspect a pushed orphan branch
 before retrying a failed publication.
 
-### Endpoint-redacted replay (offline only)
+### Endpoint-redacted replay (stage only, off)
 
 A run's hand-back replaces the inference endpoint with `<inference-address>`,
 so a patch that deletes or keeps base lines containing it does not apply
 ([#1638](https://github.com/cgwalters-forge/tracker/issues/1638)). agentic-job
-v0.6.16, which dispatch.yml's wrapper pins, can recover those old-side bytes
-([endpoint-redacted patch replay](https://github.com/cgwalters-forge/agentic-job/blob/2b937aaac81da06d8bff5f317e58df6ad7063e1e/docs/safe-outputs.md#endpoint-redacted-patch-replay)).
+can recover those old-side bytes, from the run's own trusted inference
+endpoint and never from the patch, but only through its native pull request
+publisher
+([endpoint-redacted patch replay](https://github.com/cgwalters-forge/agentic-job/blob/d5452b346d13fb82849a73ef49f6f9238fb57f34/docs/safe-outputs.md#endpoint-redacted-patch-replay)).
+dispatch.yml's run wrapper pins v0.6.18, whose native publisher also takes
+bot dispatch actors and adds labels from an `allowed` list
+([agentic-job#4568](https://github.com/cgwalters-forge/agentic-job/pull/4568)).
 
-With the pinned binary on `PATH`, `just test-config` exercises capture,
-check and `replay-trial` using a local clone, a synthetic `.test` endpoint
-and temporary replay-enabled policy and runner configurations. The test
-checks the reconstructed tree against the original change and checks
-that ordinary patches and the deployed configuration do not replay.
+The trusted repository variable `REDACTED_REPLAY=enabled` (unset is off)
+moves implement runs on `cgwalters-forge-stage/board-test`, and nothing
+else, to `replay-stage.toml` and `replay-stage-runner.toml`. They are
+dispatch.toml and hosted.toml plus the native `create_pull_request` handler,
+the `documentation` label as the only allowed label, and replay authority;
+config-test holds them to that. Apply approval, limits and ready-or-draft
+behavior are unchanged. Production targets, fix, review, triage, research,
+session, midstream, `acp-experiment` and misctool-secondary runs keep their
+routes. With the variable set, a board-test implement fails rather than
+silently dropping a non-hosted `runner`, the `acp-experiment` config, an
+`AGENT_CONFIG` variable or `MISCTOOL_SECONDARY=enabled`.
 
-Hosted dispatch still uses gh-aw. The pinned native publisher rejects bot
-actors and labeled pull requests, even for ordinary patches that pass
-check. A future rollout needs a publisher that preserves those cases and
-a stage-scoped end-to-end publication canary for bot and human dispatches.
+With the pinned binary on `PATH`, `just test-config` runs capture, check
+and `replay-trial` on these two files against a local clone with a
+synthetic `.test` endpoint: a labeled endpoint deletion replays to the
+producer's tree, an ordinary patch and the production route do not replay,
+and a label outside the list is refused. Nothing it writes contains the
+endpoint. Apply's native publication (the push, labels, bot actors, and
+native and gh-aw handlers in one batch) runs only in agentic-job's own
+tests and the hosted canary, not here.
+
+The hosted canary has not run, and the variable stays unset until it has.
+It needs one implement dispatch by a person and one by the bot on
+board-test: one deleting a base line that holds the run's endpoint, one
+an ordinary labeled patch. Then check that the endpoint is absent from the
+run's artifacts, logs and published PR, that the published tree is the
+checked trial tree, and that the ordinary PR keeps its label and readiness.
+What blocks it: replay only knows the run's real inference endpoint, so the
+endpoint-bearing base line would publish that address on a public
+repository. No approved pool or wrapper mode gives a hosted run a synthetic
+endpoint. Until an operator approves one, the canary cannot run without
+exposing the real address. After that, to stage: merge, check that
+`AGENT_CONFIG` is unset and `MISCTOOL_SECONDARY` is not `enabled`, set
+`REDACTED_REPLAY=enabled`, dispatch the two canaries
+(`gh workflow run dispatch.yml -f kind=implement -f repo=cgwalters-forge-stage/board-test -f item=N -f task=...`),
+and record the run and PR URLs on #1638. Roll back by unsetting
+`REDACTED_REPLAY`. Runs already started keep the route they were given, so
+cancel them or check their PRs, and close any canary PR that is wrong
+rather than retrying it.
 
 ### Midstream default-branch sync
 
@@ -812,7 +846,7 @@ Both midstream caller bounds set `[github.outputs] own-branch-repos` to
 `["cgwalters-forge/*"]`, trusting org CI for own-branch pushes without committing
 `accept-owner-branches` files to upstream-tracking defaults. Repository admission,
 branch bounds, draft policy and protected files remain unchanged. This requires
-agentic-job#3404, which dispatch's non-review policy/check/apply pin (v0.6.16)
+agentic-job#3404, which dispatch's non-review policy/check/apply pin (v0.6.18)
 includes. The one-time removal of fork-only default-branch commits and any job-specific ruleset bypass require a
 separate operator decision on #1581; neither is implemented or authorized here.
 Open midstream PRs continue through ordinary fix rounds, without special rebases.

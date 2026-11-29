@@ -23,7 +23,7 @@
 # `profile` job puts it before the task, so a dispatch carries only what is
 # particular to its item. The wrapper adds its own line on top, which says
 # what the kind may hand back.
-# Non-review calls pin the wrapper at agentic-job v0.6.16, whose policy reads
+# Non-review calls pin the wrapper at agentic-job v0.6.18, whose policy reads
 # the bounds' organization rules. Review is a separate immutable call:
 # its wrapper owns REVIEW_POOLS, base policy/config and checked submission.
 name: dispatch
@@ -271,7 +271,7 @@ jobs:
       model: ${{ steps.pool.outputs.model }}
       budget: ${{ steps.pool.outputs.budget }}
       skilled: ${{ steps.pool.outputs.skilled }}
-      config: ${{ steps.config.outputs.config }}
+      config: ${{ steps.bounds.outputs.config || steps.config.outputs.config }}
       allow: ${{ steps.bounds.outputs.allow }}
       fix-allow: ${{ steps.bounds.outputs.fix-allow }}
       fix-comment: ${{ steps.fix-comment.outputs.enabled }}
@@ -405,6 +405,13 @@ jobs:
           # Threat: an injected task turning on cross-repository publication.
           # Only trusted caller settings opt in; unset is off, never an input.
           SECONDARY: ${{ vars.MISCTOOL_SECONDARY }}
+          # Threat: endpoint replay and the native publisher reaching production,
+          # or a runner configuration the stage canary did not check, before
+          # hosted acceptance. Stage-only, trusted setting; README.md has the procedure.
+          REPLAY: ${{ vars.REDACTED_REPLAY }}
+          CONFIG: ${{ inputs.config }}
+          RUNNER: ${{ inputs.runner }}
+          AGENT_CONFIG: ${{ vars.AGENT_CONFIG }}
         run: |
           dir=.github/agentic-job
           [[ $MIDSTREAM == true || $MIDSTREAM == false ]] ||
@@ -415,7 +422,12 @@ jobs:
             session) allow=$dir/session.toml ;;
             *) allow=$dir/dispatch.toml; [[ $MIDSTREAM == true ]] && allow=$dir/midstream.toml ;;
           esac
-          if [[ "$KIND" == implement && "${SECONDARY:-}" == enabled && "${REPO,,}" != cgwalters-forge/misctool && "$allow" == "$dir/dispatch.toml" ]]; then
+          if [[ "$KIND" == implement && "${REPLAY:-}" == enabled && "${REPO,,}" == cgwalters-forge-stage/board-test && "$allow" == "$dir/dispatch.toml" ]]; then
+            [[ "${CONFIG:-}" == hosted && "${RUNNER:-}" == hosted && -z "${AGENT_CONFIG:-}" && "${SECONDARY:-}" != enabled ]] ||
+              { echo "::error::REDACTED_REPLAY takes only the hosted config and runner, without AGENT_CONFIG or MISCTOOL_SECONDARY" >&2; exit 1; }
+            allow=$dir/replay-stage.toml
+            echo "config=$dir/replay-stage-runner.toml" >> "$GITHUB_OUTPUT"
+          elif [[ "$KIND" == implement && "${SECONDARY:-}" == enabled && "${REPO,,}" != cgwalters-forge/misctool && "$allow" == "$dir/dispatch.toml" ]]; then
             allow=$dir/implement-secondary.toml
           fi
           fix=$dir/fix.toml
@@ -497,9 +509,11 @@ jobs:
   run:
     needs: profile
     if: ${{ inputs.kind != 'review' }}
-    # actions#324 adds the fix comment opt-in. The
-    # release train does not move this commit pin (agent-board#1087).
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@1f423605a61b2144407adf9278b23ae9194dba08
+    # actions#324 adds the fix comment opt-in; actions#337 pins agentic-job
+    # v0.6.18, whose native publisher takes allowed labels and bot actors
+    # (agentic-job#4568). The release train does not move this commit pin
+    # (agent-board#1087).
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@f2a95cf1fdff6b147c6ace786c9596f8cb8d13b0
     # The most any job of the wrapper has: its agent job takes the reads and
     # the identity token, its policy and apply calls the comment writes.
     permissions:

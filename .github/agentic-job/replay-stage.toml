@@ -1,0 +1,27 @@
+# Stage-only implement bounds for endpoint-redacted replay (README.md,
+# "Endpoint-redacted replay"). dispatch.yml selects these, with
+# replay-stage-runner.toml, only when the trusted variable REDACTED_REPLAY is
+# `enabled`, for implement on cgwalters-forge-stage/board-test. Everything
+# but the target, the native publisher and its labels matches dispatch.toml
+# (config-test enforces it).
+hosts = ["github.com"]
+repos = ["cgwalters-forge-stage/board-test"]
+bases = ["main", "dispatch/**"]
+max_outputs = 3
+max_patch_bytes = 1048576
+max_patch_files = 10000
+protected = [".github/agentic-job/runner-profiles.json"]
+# Only native primary pull request creation can replay; every other request
+# keeps the gh-aw handlers.
+native_handlers = ["create_pull_request"]
+
+[github.outputs]
+# Threat: an agent naming a label that starts other automation on the target
+# (board-test's label-review.yml runs a review on `agent-review`). Only
+# GitHub's stock `documentation` label, which board-test already has and no
+# workflow there acts on.
+create_pull_request = { max = 1, ready_when_complete = true, allowed = ["documentation"] }
+add_comment = { max = 1 }
+noop = { max = 1 }
+missing_tool = { max = 1 }
+missing_data = { max = 1 }
