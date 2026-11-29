@@ -16,7 +16,7 @@ on:
 permissions: {}
 # The same agent-board commit as poll.yml; agent-board-pin.yml moves both.
 env:
-  AGENT_BOARD_REV: 3ec63c91d7396f416263d8400d991f776560aad3
+  AGENT_BOARD_REV: fc1a9187deafa5e18cb446289a3fb094ff48254f
   FOLLOW: cgwalters-forge/agentic-job
 
 jobs:
