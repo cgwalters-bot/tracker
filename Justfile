@@ -124,7 +124,7 @@ test-retro:
     assert.match(workflow, /task: Read .github\/agentic-job\/retro.md/);
     assert.doesNotMatch(workflow, /apply-partial: true|https?:\/\//);
     const pins = [...workflow.matchAll(/uses: cgwalters-forge\/agentic-job\/.*@([a-f0-9]{40})/g)].map(m => m[1]);
-    assert.deepEqual(pins, Array(6).fill('3f9f6425119b97bb3620a38fe0adc8e79be7dc8e'));
+    assert.deepEqual(pins, Array(6).fill('d5452b346d13fb82849a73ef49f6f9238fb57f34'));
     // Parse the bounds with the standard library; assert the entire write surface.
     const parsed = spawnSync('python3', ['-c', 'import json,tomllib; print(json.dumps(tomllib.load(open(".github/agentic-job/retro.toml","rb"))))'], { encoding: 'utf8' });
     assert.equal(parsed.status, 0, parsed.stderr);

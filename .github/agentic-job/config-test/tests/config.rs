@@ -683,7 +683,7 @@ assert.doesNotMatch(workflow.split('\n  apply:\n')[0], /secrets\./);
 assert.match(workflow.split('\n  apply:\n')[1], /SAFE_OUTPUTS_PAT: \$\{\{ secrets.SAFE_OUTPUTS_PAT \}\}/);
 assert.match(workflow, /apply-environment: agent-apply/);
 const pins = [...workflow.matchAll(/uses: cgwalters-forge\/agentic-job\/.*@([a-f0-9]{40})/g)].map(m => m[1]);
-assert.deepEqual(pins, Array(6).fill('3f9f6425119b97bb3620a38fe0adc8e79be7dc8e'));
+assert.deepEqual(pins, Array(6).fill('d5452b346d13fb82849a73ef49f6f9238fb57f34'));
 const parsed = spawnSync('python3', ['-c', 'import json,tomllib; print(json.dumps(tomllib.load(open(".github/agentic-job/weekly-comparison.toml","rb"))))'], { encoding: 'utf8' });
 assert.equal(parsed.status, 0, parsed.stderr);
 assert.deepEqual(JSON.parse(parsed.stdout), { hosts: ['github.com'],

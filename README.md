@@ -1575,7 +1575,7 @@ The first project runs still need to refresh agentic-job's
 `docs/background-ghaw.md` and create agent-board's coordination page, linking
 back rather than repeating the run-side comparison. This tracker patch does
 not edit either project or close #972/#519. Before activation, verify the
-pinned v0.6.11 composition (the same as retro), tailnet/broker reachability and
+pinned v0.6.18 composition (the same as retro), tailnet/broker reachability and
 fork publication with an operator-started smoke run. No variable was changed
 and no live run was started here. `just test-config` checks the offline caller
 contract. With the workflow-pinned `agentic-job` on PATH,

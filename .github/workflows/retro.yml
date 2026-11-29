@@ -56,7 +56,7 @@ jobs:
           echo "$out" >> "$GITHUB_OUTPUT"
   policy:
     needs: brief
-    uses: cgwalters-forge/agentic-job/.github/workflows/policy.yml@3f9f6425119b97bb3620a38fe0adc8e79be7dc8e # v0.6.11
+    uses: cgwalters-forge/agentic-job/.github/workflows/policy.yml@d5452b346d13fb82849a73ef49f6f9238fb57f34 # v0.6.18
     permissions:
       contents: read
       actions: read
@@ -108,7 +108,7 @@ jobs:
           persist-credentials: false
       - name: Create the job directory
         run: install -d -m 0711 /var/tmp/agentic-job
-      - uses: cgwalters-forge/agentic-job/prepare@3f9f6425119b97bb3620a38fe0adc8e79be7dc8e # v0.6.11
+      - uses: cgwalters-forge/agentic-job/prepare@d5452b346d13fb82849a73ef49f6f9238fb57f34 # v0.6.18
         with:
           job-dir: /var/tmp/agentic-job
           binary-artifact-id: ${{ needs.policy.outputs.binary-artifact-id }}
@@ -126,12 +126,12 @@ jobs:
         run: agentic-job secure-host inference /var/tmp/agentic-job/config.toml
       - name: The host configuration
         run: agentic-job config --host --from /var/tmp/agentic-job/config.toml --string sandbox.env.PATH=/var/tmp/agentic-job:/usr/local/bin:/usr/bin:/bin > "$RUNNER_TEMP/agentic-job-host.toml"
-      - uses: cgwalters-forge/agentic-job/secure-host@3f9f6425119b97bb3620a38fe0adc8e79be7dc8e # v0.6.11
+      - uses: cgwalters-forge/agentic-job/secure-host@d5452b346d13fb82849a73ef49f6f9238fb57f34 # v0.6.18
         with:
           config: ${{ runner.temp }}/agentic-job-host.toml
       - id: run
         timeout-minutes: 65
-        uses: cgwalters-forge/agentic-job/run@3f9f6425119b97bb3620a38fe0adc8e79be7dc8e # v0.6.11
+        uses: cgwalters-forge/agentic-job/run@d5452b346d13fb82849a73ef49f6f9238fb57f34 # v0.6.18
         with:
           job-dir: /var/tmp/agentic-job
           agent-user: sandbox
@@ -140,7 +140,7 @@ jobs:
   check:
     needs: [policy, agent]
     if: ${{ !cancelled() && needs.policy.result == 'success' && needs.agent.outputs.safe-outputs-artifact-id != '' }}
-    uses: cgwalters-forge/agentic-job/.github/workflows/check.yml@3f9f6425119b97bb3620a38fe0adc8e79be7dc8e # v0.6.11
+    uses: cgwalters-forge/agentic-job/.github/workflows/check.yml@d5452b346d13fb82849a73ef49f6f9238fb57f34 # v0.6.18
     permissions:
       contents: read
       actions: read
@@ -153,7 +153,7 @@ jobs:
   apply:
     needs: [policy, agent, check]
     if: ${{ always() && needs.policy.result == 'success' }}
-    uses: cgwalters-forge/agentic-job/.github/workflows/apply.yml@3f9f6425119b97bb3620a38fe0adc8e79be7dc8e # v0.6.11
+    uses: cgwalters-forge/agentic-job/.github/workflows/apply.yml@d5452b346d13fb82849a73ef49f6f9238fb57f34 # v0.6.18
     permissions:
       contents: read
       actions: read
