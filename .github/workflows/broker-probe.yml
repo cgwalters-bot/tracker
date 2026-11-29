@@ -5,7 +5,7 @@ on:
 permissions: {}
 # The same reviewed agent-board commit as supervisor.yml's.
 env:
-  AGENT_BOARD_REV: eeb44355b52b3428cc0975849d1e31970f9a6e71
+  AGENT_BOARD_REV: a3c5b1fbb5523424b6620815659c461dc92f74af
 concurrency:
   group: broker-probe
   cancel-in-progress: false
