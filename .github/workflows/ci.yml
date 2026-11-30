@@ -482,7 +482,83 @@ jobs:
           assert.match(job, /concurrency:\n      group: poll-restart\n      cancel-in-progress: false/);
           assert.match(bump, /concurrency:\n      group: agent-board-pin\n      cancel-in-progress: false/);
           assert.doesNotMatch(poll, /^  schedule:/m);
-          assert.match(poll, /^run-name: pass\$\{\{ inputs.apply && ' \(apply\)' \|\| '' \}\}$/m);
+           const { runInNewContext } = require('node:vm');
+           const caller = fs.readFileSync('.github/workflows/poll-apply.yml', 'utf8');
+           const dispatchInputs = workflow => workflow.split('\n  workflow_dispatch:\n')[1].split(/^\S|^  \S/m)[0];
+           const direct = dispatchInputs(poll), dispatch = dispatchInputs(caller);
+           assert.doesNotMatch(direct, /^      chain:/m);
+           assert.deepEqual([...dispatch.matchAll(/^      (\w+):$/gm)].map(m => m[1]), ['previous_run_id']);
+           const defaultApply = /^      apply:\n[^]*?^        type: boolean\n        default: (true|false)$/m.exec(direct)[1] === 'true';
+           assert.match(caller, /^run-name: pass \(apply\)$/m);
+           assert.match(caller, /\n  chain:\n    uses: \.\/\.github\/workflows\/poll\.yml\b/);
+           const withInputs = caller.split('\n    with:\n')[1].split('\n    secrets:')[0];
+           const called = Object.fromEntries([...withInputs.matchAll(/^      (apply|chain): (true|false)$/gm)]
+             .map(([, key, value]) => [key, value === 'true']));
+           assert.match(withInputs, /^      previous_run_id: \$\{\{ inputs.previous_run_id \}\}$/m);
+           const expr = (source, field) => new RegExp(`^ +${field}: (?:>-\\n +)?\\$\\{\\{ ([^]*?) \\}\\}`, 'm').exec(source)[1];
+           const step = name => poll.split(`\n      - name: ${name}\n`)[1].split('\n      - ')[0];
+           const next = poll.split('\n  next:\n')[1].split('\n  next-fallback:\n')[0];
+           const fallback = poll.split('\n  next-fallback:\n')[1];
+           const format = (template, value) => template.replace('{0}', value);
+           const handoff = poll.split('\n  handoff:\n')[1].split('\n  pass:\n')[0];
+           const pass = poll.split('\n  pass:\n')[1];
+           // forwards: always for a direct apply, only with PASS_APPLY for a legacy successor.
+           const legacy = 'github-actions[bot]';
+           for (const [inputs, runs, writes, chains, forwards, actor = 'cgwalters'] of [
+             [{ apply: defaultApply, previous_run_id: '' }, true, false, false, () => false],
+             [{ apply: false, previous_run_id: '41' }, true, false, false, () => false],
+             [{ apply: true, previous_run_id: '' }, false, false, false, () => true],
+             // Bring-up's cold apply with chaining off.
+             [{ apply: true, previous_run_id: 'cold' }, false, false, false, () => true],
+             [{ apply: true, previous_run_id: '41' }, false, false, false, () => true],
+             [{ apply: true, previous_run_id: '41' }, false, false, false, enabled => enabled, legacy],
+             [{ ...called, previous_run_id: '41' }, true, true, true, () => false, legacy],
+           ]) {
+             for (const PASS_APPLY of ['', 'enabled']) {
+               const ctx = { inputs, vars: { PASS_APPLY, AGENT_BOARD_PIN: 'enabled', POLL_READ_STS_DOMAIN: 'fixture' },
+                 cancelled: () => false, format, secrets: { CGWALTERS_BOT_PAT: 'pat' },
+                 github: { actor, token: 'job', ref: 'refs/heads/main', event: { repository: { default_branch: 'main' } } },
+                 needs: { pass: { result: 'failure' }, next: { result: 'failure' } },
+                 steps: { pass: { outcome: 'failure' }, 'poll-read-token': chains ? { outcome: 'skipped', outputs: {} }
+                   : { outcome: 'success', outputs: { token: 'scoped' } } } };
+               const evalField = (source, field) => runInNewContext(expr(source, field)
+                 .replace(/\.poll-read-token/g, "['poll-read-token']"), ctx);
+               assert.equal(Boolean(evalField(pass, 'if')), runs);
+               assert.equal(Boolean(evalField(handoff, 'if')), forwards(PASS_APPLY === 'enabled'));
+               // Only a run that starts successors may wait in the chain's one-slot queue.
+               assert.equal(runs && evalField(pass, 'group') === 'pass', chains);
+               if (!runs) {
+                 assert.equal(evalField(poll.replace('\nrun-name:', '\n run-name:'), 'run-name'), 'pass handoff');
+                 assert.equal(evalField(handoff, 'LEGACY'), actor === legacy);
+                 continue;
+               }
+               assert.equal(evalField(step('One pass'), 'APPLY'), writes ? '--apply' : '');
+               assert.equal(Boolean(evalField(step('Prepare public pass state'), 'if')), writes);
+               for (const job of [next, fallback]) assert.equal(Boolean(evalField(job, 'if')), chains && PASS_APPLY === 'enabled');
+               assert.equal(Boolean(evalField(step('Mint the poll read token'), 'if')), !chains);
+               // The chain checks for a bump with its job token, never waking the pin job unconditionally.
+               assert.equal(Boolean(evalField(step('Start the agent-board pin bump'), 'if')), true);
+               assert.equal(evalField(step('Start the agent-board pin bump'), 'GH_TOKEN'), chains ? 'job' : 'scoped');
+             }
+           }
+           assert.match(handoff, /concurrency:\n      group: poll-handoff\n      cancel-in-progress: false/);
+           // Across workflows, nothing else can replace a waiting chain pass or handoff.
+           for (const file of fs.readdirSync('.github/workflows')) {
+             const groups = [...fs.readFileSync(`.github/workflows/${file}`, 'utf8').matchAll(/^( +)group: (.*(?:\n\1 +.*)*)/gm)]
+               .map(m => m[2]).filter(group => /^(pass|poll-handoff)$|'(pass|poll-handoff)'/.test(group));
+             assert.deepEqual(groups, file === 'poll.yml' ? ['poll-handoff', '$' + "{{ inputs.chain && 'pass' || 'pass-preview' }}"] : [], file);
+           }
+           const supervisorRestart = fs.readFileSync('.github/workflows/supervisor.yml', 'utf8').split('\n  restart:\n')[1];
+           assert.match(supervisorRestart, /^    needs: health\n[\s\S]*\n    concurrency:\n      group: poll-restart\n/);
+           assert.match(supervisorRestart, /GH_TOKEN: \$\{\{ secrets\.CGWALTERS_BOT_PAT \}\}/);
+           const restartGate = /^    if: >-\n([^]*?)\n    concurrency:/m.exec(supervisorRestart)[1];
+           for (const bootstrap of [undefined, false, true]) for (const result of ['success', 'failure', 'skipped', 'cancelled']) {
+             for (const SUPERVISOR of ['preview', 'apply']) for (const PASS_APPLY of ['', 'enabled']) {
+               assert.equal(runInNewContext(restartGate, { inputs: { bootstrap }, needs: { health: { result } },
+                 cancelled: () => false, vars: { SUPERVISOR, PASS_APPLY } }), !bootstrap &&
+                 ['success', 'failure'].includes(result) && SUPERVISOR === 'apply' && PASS_APPLY === 'enabled');
+             }
+           }
           assert.match(job, /permissions:\n      actions: write\n    steps:/);
           assert.match(job, /GH_TOKEN: \$\{\{ github.token \}\}/);
           assert.doesNotMatch(job, /uses:|secrets\./);
@@ -512,8 +588,14 @@ jobs:
           const assert = require('node:assert/strict');
           const { execFileSync } = require('node:child_process');
           const args = process.argv.slice(2);
-          fs.appendFileSync('calls', JSON.stringify(args) + '\\n');
-          if (args[0] === 'workflow') process.exit(Number(process.env.DISPATCH_EXIT || 0));
+           fs.appendFileSync('calls', JSON.stringify(args) + '\\n');
+           if (args[0] === 'workflow') process.exit(Number(process.env.DISPATCH_EXIT || 0));
+           if (process.env.HANDOFF_FIXTURE) {
+             assert.deepEqual(args, ['api', '--method', 'GET', 'repos/owner/repo/actions/workflows/poll-apply.yml/runs',
+               '-f', 'branch=release/trunk', '-f', 'per_page=1', '-f', 'exclude_pull_requests=true']);
+             process.stdout.write(process.env.HANDOFF_FIXTURE);
+             process.exit(0);
+           }
           const { runs, overrides, attempts } = JSON.parse(fs.readFileSync('fixture', 'utf8'));
           let response;
           const attempt = new RegExp('^repos/owner/repo/actions/runs/([0-9]+/attempts/[0-9]+)/jobs[?]per_page=1$').exec(args[1]);
@@ -525,7 +607,7 @@ jobs:
           } else {
             const status = args.find(a => a.startsWith('status='));
             const created = args.find(a => a.startsWith('created='));
-            assert.deepEqual(args, ['api', '--method', 'GET', 'repos/owner/repo/actions/workflows/poll.yml/runs',
+             assert.deepEqual(args, ['api', '--method', 'GET', 'repos/owner/repo/actions/workflows/poll-apply.yml/runs',
               '-f', 'branch=release/trunk', '-f', 'per_page=100', ...(status ? ['-f', status] : []),
               ...(created ? ['-f', ${JSON.stringify('created=>=' + at(cutoff).replace('.000Z', 'Z'))}] : []), '--jq', projection]);
             const selected = runs.filter(run => (!status || run.status === status.slice(7)) &&
@@ -542,7 +624,26 @@ jobs:
             const preview = { ...run, id: 43, created_at: at(now), display_title: 'pass' };
             const scheduled = { ...run, id: 41, event: 'schedule', display_title: 'pass' };
             const oldPreviews = Array.from({ length: 201 }, (_, i) => ({ ...preview, id: 1000 - i, created_at: at(cutoff - 2000) }));
-            const dispatch = ['workflow', 'run', 'poll.yml', '--repo', repo, '--ref', branch, '-f', 'apply=true'];
+            const dispatch = ['workflow', 'run', 'poll-apply.yml', '--repo', repo, '--ref', branch];
+            const forward = handoff.split('        run: |\n')[1].replace(/^          /gm, '');
+            const forwarded = id => [[...dispatch, '-f', `previous_run_id=${id}`]];
+            const history = { total_count: 2, workflow_runs: [run] };
+            for (const [LEGACY, id, fixture, exit, writes] of [
+              // A manual apply forwards its selection, even over new history.
+              ...['', 'cold', '41'].map(id => ['false', id, history, 0, forwarded(id)]),
+              ['true', '41', { total_count: 0, workflow_runs: [] }, 0, forwarded('41')],
+              ['true', '41', history, 0, []],
+              ['true', '41', { total_count: 0 }, 1, []],
+              ['true', '../41', { total_count: 0, workflow_runs: [] }, 1, []],
+            ]) {
+              fs.writeFileSync(`${temp}/calls`, '');
+              const got = spawnSync('bash', ['-eo', 'pipefail', '-c', forward], { cwd: temp, timeout: 10000, encoding: 'utf8',
+                env: { PATH: `${temp}:${process.env.PATH}`, DEFAULT_BRANCH: branch, GITHUB_REPOSITORY: repo,
+                  LEGACY, PREVIOUS_RUN_ID: id, HANDOFF_FIXTURE: JSON.stringify(fixture) } });
+              assert.equal(got.status, exit, got.error?.message ?? got.stderr);
+              const calls = fs.readFileSync(`${temp}/calls`, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+              assert.deepEqual(calls.filter(args => args[0] === 'workflow'), writes);
+            }
             function check(runs, overrides, exit, writes, reason, extra = {}, attempts = {}) {
               fs.writeFileSync(`${temp}/calls`, '');
               fs.writeFileSync(`${temp}/fixture`, JSON.stringify({ runs, overrides, attempts }));
@@ -596,7 +697,102 @@ jobs:
             check([], { in_progress: 'error' }, 1, [], /check failed/);
             check([run], {}, 1, [dispatch], /check failed/, { DISPATCH_EXIT: '1' });
           } finally { fs.rmSync(temp, { recursive: true, force: true }); }
-          console.log('ok offline restart gate, legacy and future owners, bounded reads and dispatch');
+           console.log('ok offline restart gate, legacy and future owners, bounded reads and dispatch');
+      - name: Replay the pinned supervisor restart
+        shell: node {0}
+        run: |
+          const assert = require('node:assert/strict');
+          const { execFile, execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const { createServer: proxyServer } = require('node:http');
+          const { createServer: apiServer } = require('node:https');
+          const { join } = require('node:path');
+          const { tmpdir } = require('node:os');
+          const { promisify } = require('node:util');
+          const { test } = require('node:test');
+
+          test('empty cutover, active seed, then one recorded restart and escalation', async () => {
+            const temp = fs.mkdtempSync(join(tmpdir(), 'supervisor-restart-'));
+            const key = join(temp, 'key'), cert = join(temp, 'cert');
+            const ca = join(temp, 'ca'), caKey = join(temp, 'ca-key'), csr = join(temp, 'csr');
+            const sockets = new Set();
+            let proxy;
+            try {
+              // The pinned client uses a fixed API origin. Terminate CONNECT locally
+              // with an ephemeral, process-scoped trust root; never tunnel upstream.
+              const openssl = (...args) => execFileSync('openssl', args, { stdio: 'ignore' });
+              openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=Restart Fixture CA',
+                '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', caKey, '-out', ca);
+              openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=api.github.com',
+                '-addext', 'subjectAltName=DNS:api.github.com', '-keyout', key, '-out', csr);
+              openssl('x509', '-req', '-in', csr, '-CA', ca, '-CAkey', caKey, '-days', '1', '-copy_extensions', 'copy', '-out', cert);
+              const repo = 'cgwalters-forge/tracker', branch = 'release/trunk';
+              const workflow = `/repos/${repo}/actions/workflows/poll-apply.yml`;
+              const log = '/repos/cgwalters-forge/operator/issues/2/comments';
+              const at = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
+              let runs = [], comments = [];
+              const writes = [];
+              const api = apiServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, async (req, res) => {
+                const url = new URL(req.url, 'https://api.github.com');
+                const path = url.pathname;
+                res.setHeader('Content-Type', 'application/json');
+                if (req.headers.authorization !== 'Bearer offline-fixture') return res.writeHead(403).end('{}');
+                if (req.method === 'GET' && path === `${workflow}/runs` && url.searchParams.get('branch') === branch) {
+                  return res.end(JSON.stringify({ workflow_runs: runs }));
+                }
+                if (req.method === 'GET' && path === log) return res.end(JSON.stringify(comments));
+                if (req.method === 'POST' && [log, `${workflow}/dispatches`].includes(path)) {
+                  let data = '';
+                  for await (const chunk of req) data += chunk;
+                  const body = JSON.parse(data);
+                  writes.push([path, body]);
+                  if (path === log) comments.push({ user: { login: 'cgwalters-bot' }, created_at: at(0), body: body.body });
+                  return res.writeHead(path === log ? 201 : 204).end(path === log ? '{}' : undefined);
+                }
+                res.writeHead(404).end('{}');
+              });
+              proxy = proxyServer();
+              proxy.on('connection', socket => {
+                sockets.add(socket);
+                socket.once('close', () => sockets.delete(socket));
+              });
+              proxy.on('connect', (req, socket, head) => {
+                if (req.url !== 'api.github.com:443') return socket.destroy();
+                socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+                if (head.length) socket.unshift(head);
+                api.emit('connection', socket);
+              });
+              await new Promise((resolve, reject) => proxy.once('error', reject).listen(0, '127.0.0.1', resolve));
+              const script = fs.readFileSync('.github/workflows/supervisor.yml', 'utf8')
+                .split('\n  restart:\n')[1].split('        run: |\n').at(-1).replace(/^          /gm, '');
+              const run = async () => (await promisify(execFile)('bash', ['-eo', 'pipefail', '-c', script], {
+                timeout: 10000, env: { PATH: process.env.PATH, RUNNER_TEMP: process.env.RUNNER_TEMP,
+                  HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: ca, GH_TOKEN: 'offline-fixture',
+                  DEFAULT_BRANCH: branch, GITHUB_REPOSITORY: repo, GITHUB_SERVER_URL: 'https://github.com',
+                  GITHUB_RUN_ID: '100', GITHUB_STEP_SUMMARY: join(temp, 'summary') },
+              })).stdout;
+
+              assert.match(await run(), /no poll run is listed/);
+              assert.deepEqual(writes, []);
+              runs = [{ id: 42, head_branch: branch, path: '.github/workflows/poll-apply.yml',
+                created_at: at(60), status: 'in_progress' }];
+              assert.match(await run(), /run 42 is in_progress/);
+              assert.deepEqual(writes, []);
+              Object.assign(runs[0], { status: 'completed', conclusion: 'failure' });
+              assert.match(await run(), /started poll-apply.yml after poll run 42/);
+              assert.deepEqual(writes.map(([path]) => path), [log, `${workflow}/dispatches`]);
+              assert.deepEqual(writes[1][1], { ref: branch, inputs: {} });
+              assert.match(await run(), /waiting for visibility/);
+              comments[0].created_at = at(60);
+              assert.match(await run(), /escalated/);
+              assert.match(await run(), /operator was told/);
+              assert.deepEqual(writes.map(([path]) => path), [log, `${workflow}/dispatches`, log]);
+            } finally {
+              for (const socket of sockets) socket.destroy();
+              proxy?.close();
+              fs.rmSync(temp, { recursive: true, force: true });
+            }
+          });
       - name: Test overdue promotion wake
         shell: node {0}
         run: |
@@ -1031,7 +1227,7 @@ jobs:
             ...['cancelled', 'skipped', null].map(conclusion => ({ total_count: 1, jobs: [{ ...jobs.jobs[0], conclusion }] }))]) {
              assert.equal(predecessor({}, change).id, null, JSON.stringify(change));
           }
-          for (const id of ['42', '0', '-1', '../41', '41;exit', '1'.repeat(21)]) {
+           for (const id of ['cold', '42', '43', '0', '-1', '../41', '41;exit', '1'.repeat(21)]) {
              assert.deepEqual(predecessor({}, {}, { PREVIOUS_RUN_ID: id }), { id: null, calls: [] });
           }
           // Empty input (schedule or manual bootstrap) discovers, then revalidates,
@@ -1040,7 +1236,8 @@ jobs:
             const calls = [];
             const get = endpoint => {
               calls.push(endpoint);
-              if (endpoint.includes('/runs?')) return { workflow_runs: [
+               if (endpoint.includes('/workflows/poll-apply.yml/runs?')) return { workflow_runs: [] };
+               if (endpoint.includes('/runs?')) return { workflow_runs: [
                 { ...prior, id: 43 }, { ...prior, id: 40 }, { ...prior, id: 42 }, { ...prior, event },
                 { ...prior, id: 44, head_branch: 'other' }, { ...prior, id: 45, display_title: 'pass' }] };
               if (endpoint.endsWith('/workflows/poll.yml')) return { id: 123 };
@@ -1049,10 +1246,20 @@ jobs:
             };
              assert.deepEqual(validate(env, get), first);
              assert.deepEqual(validate({ ...env, PREVIOUS_RUN_ID: '41' }, get), first);
-            assert.equal(calls.length, 7, 'discovery still runs the three exact provenance checks');
-            assert.equal(validate(env, endpoint => endpoint.includes('/runs?') ? { workflow_runs: [prior] } :
-               endpoint.endsWith('/workflows/poll.yml') ? { id: 999 } : prior), null, 'reject discovered untrusted workflow');
-          }
+             assert.equal(calls.length, 8, 'legacy discovery still runs the three exact provenance checks');
+           }
+           const chain = { ...prior, path: '.github/workflows/poll-apply.yml', workflow_id: 124 };
+           for (const [name, expected] of [['chain / pass', first], ['pass', null]]) {
+             const get = endpoint => {
+               if (endpoint.includes('/workflows/poll-apply.yml/runs?')) return { workflow_runs: [chain] };
+               if (endpoint.endsWith('/workflows/poll-apply.yml')) return { id: 124 };
+               if (endpoint.includes('/jobs?')) return { total_count: 1, jobs: [{ ...jobs.jobs[0], name }] };
+               assert.ok(endpoint.endsWith('/runs/41'), endpoint); return chain;
+             };
+             assert.deepEqual(validate(env, get), expected);
+             assert.deepEqual(validate({ ...env, PREVIOUS_RUN_ID: '41' }, get), expected);
+             assert.equal(validate(env, endpoint => endpoint.endsWith('/workflows/poll-apply.yml') ? { id: 999 } : get(endpoint)), null);
+           }
            assert.equal(validate(env, () => ({ workflow_runs: [] })), null);
           assert.throws(() => validate(env, () => ({})));
            const privateUrl = 'https://api.github.com/repos/owner/private/pulls/1/reviews';
@@ -1123,8 +1330,8 @@ jobs:
            const [passStep, passCommand] = poll.split('      - name: One pass\n')[1].split('        run: |\n');
            assert.doesNotMatch(passStep, /\n        if:/);
           const publish = poll.split('      - name: Prepare public pass state\n')[1].split('      # GitHub drops')[0];
-          for (const text of ["github.event_name == 'schedule' && vars.PASS_APPLY == 'enabled'", "(steps.pass.outcome == 'success' || steps.pass.outcome == 'failure')",
-            "github.event_name == 'workflow_dispatch' && inputs.apply", "steps.state.outcome == 'success'", 'run: just pass-state export']) assert.ok(publish.includes(text));
+           for (const text of ["(steps.pass.outcome == 'success' || steps.pass.outcome == 'failure')",
+             "steps.state.outcome == 'success'", 'run: just pass-state export']) assert.ok(publish.includes(text));
           assert.match(publish, /name: pass-state\n          path: .state\/public\/pass.json\n          include-hidden-files: true\n          retention-days: 1\n/);
            assert.match(publish, /steps\.publish-state\.outcome == 'success' && steps\.state\.outputs\.cache-ready == 'true'/);
            assert.ok(publish.indexOf('Upload pass state') < publish.indexOf('Save pass responses'));

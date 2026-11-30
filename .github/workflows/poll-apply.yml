@@ -1,0 +1,28 @@
+# Apply-only history for the pass chain. Keep mode out of the dispatch inputs:
+# the supervisor cannot distinguish a preview from a live chain owner here.
+name: poll-apply
+run-name: pass (apply)
+on:
+  workflow_dispatch:
+    inputs:
+      previous_run_id:
+        description: Preceding applying pass (empty discovers a trusted predecessor)
+        type: string
+        default: ''
+permissions: {}
+jobs:
+  chain:
+    uses: ./.github/workflows/poll.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read
+      actions: write
+      id-token: write
+      checks: read
+      pull-requests: read
+    with:
+      apply: true
+      chain: true
+      previous_run_id: ${{ inputs.previous_run_id }}
+    secrets:
+      CGWALTERS_BOT_PAT: ${{ secrets.CGWALTERS_BOT_PAT }}
+      PASS_CACHE_KEY: ${{ secrets.PASS_CACHE_KEY }}

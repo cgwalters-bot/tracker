@@ -132,6 +132,10 @@ at one minute, the read/dispatch step at two minutes; exchange failure or an
 empty minted token never falls back to the PAT. Unset the variable to roll back
 to the PAT used by `One pass` (the environment writer after the cutover).
 The separate existing `AGENT_BOARD_PIN=enabled` gate still controls the step.
+Direct `poll.yml` runs keep the caller the policy trusts. With STS enabled,
+`poll-apply.yml` makes the same two public reads with its job token instead.
+Before moving the chain to the exchange, deploy and verify trust for the
+`poll-apply.yml` caller on the default branch.
 
 The policy belongs in **cgwalters-forge/.github**, not tracker, at
 `.github/chainguard/tracker-poll-reads.sts.yaml`. It is an external prerequisite,
@@ -363,9 +367,15 @@ filter for `pass-responses-` and delete all matching entries. Rotate any exposed
 credential before re-enabling. Unsetting the variable does not delete existing
 caches; purging does not recall downloaded copies.
 
-`poll.yml` has no schedule. `gh workflow run poll.yml` previews and
-`-f apply=true` applies one pass. While the repository variable `PASS_APPLY`
-is `enabled`, each applying pass also starts the next one
+`gh workflow run poll.yml` previews; `-f apply=true` only dispatches
+`poll-apply.yml`, which starts the chain, so that no applying pass outside the
+chain can replace a queued successor.
+Its separate, apply-only history lets the supervisor tell a stopped chain
+from preview activity. At cutover, the reserved `previous_run_id` input lets a
+legacy successor dispatch seed the new history without running a separate pass.
+The new chain can restore state from that legacy applying pass. Once the new
+history exists, legacy successors leave it to its own recovery paths. While `PASS_APPLY`
+is `enabled`, each chain pass starts the next one
 `PASS_INTERVAL_MINUTES` after its own start, and `next-fallback` does the
 same when `next` fails. The hourly `agent-board-pin.yml` schedule checks for a
 stopped chain independently of pin bumps. With `PASS_APPLY=enabled`, it
@@ -376,7 +386,12 @@ older history need not fit. A queued attempt unchanged for over a day doesn't
 block recovery if GitHub confirms it has no jobs. The new pass does its usual
 bounded state lookup and provenance checks. Check the restart job's log
 for the decision. This is best effort: GitHub can drop the schedule, and an
-applying run can arrive between the check and dispatch.
+applying run can arrive between the check and dispatch. Sooner, while
+`SUPERVISOR` is `apply` and `PASS_APPLY` is `enabled`, non-bootstrap supervisor
+runs can run `supervise restart` with config.json's `restartPass`: once
+no `poll-apply.yml` run is unfinished and the newest is 25 minutes old, it
+dispatches one and records that on the supervisor log issue, then mentions
+the operator there once if the chain does not come back.
 
 A pass does not start the next while a newer
 applying run on the default branch has not finished, so a second chain,
@@ -384,7 +399,7 @@ say from a manually started applying pass, usually folds into the newer one; a r
 arriving during that check, or a newer run that never continues, can still
 leave two chains or none. To keep the chain stopped, unset `PASS_APPLY` before
 cancelling any waiting run. Also check for and cancel any in-flight
-`restart-pass` job, and check for a pass it may already have dispatched.
+`restart-pass` or supervisor `restart` job, and check for a pass it may already have dispatched.
 Cancelling alone leaves scheduled recovery enabled.
 Every pass is capped at eight agent runs, twenty
 other writes and fifty Status changes (exceeding the Status cap rejects that

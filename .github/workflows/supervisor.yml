@@ -618,3 +618,57 @@ jobs:
           path: ${{ steps.handback.outputs.directory }}/next/ledger.json
           retention-days: 2
           if-no-files-found: error
+
+  # agent-board's pass restart (docs/supervisor-requests.md#pass-restart at
+  # AGENT_BOARD_REV), configured by config.json's restartPass: when the apply
+  # chain has stopped it dispatches poll-apply.yml once, then tells the operator
+  # once on the log issue if that did not take. Threat: a GitHub outage that
+  # outlasts `next` and `next-fallback` stops the chain until someone notices
+  # (#2007). Off unless SUPERVISOR is apply and PASS_APPLY is enabled, since
+  # unsetting PASS_APPLY is how the chain is stopped. It runs after any health
+  # job that ran outside bootstrap, failed checks included. agent-board-pin.yml's restart-pass
+  # group keeps it and that job from restarting at once; a newer pending one
+  # replaces an older one, which would have checked the same.
+  restart:
+    needs: health
+    if: >-
+      !cancelled() && (needs.health.result == 'success' || needs.health.result == 'failure') &&
+      !inputs.bootstrap && vars.SUPERVISOR == 'apply' && vars.PASS_APPLY == 'enabled'
+    concurrency:
+      group: poll-restart
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    # Setup just (2 + 10), build (10), restart (3), plus checkout.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: just
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: 1.58.0
+      - if: steps.just.outcome == 'failure'
+        timeout-minutes: 10
+        run: cargo install --locked --version 1.58.0 just && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Install verified agent-board at the pinned revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        timeout-minutes: 10
+        run: just build-agent-board "$AGENT_BOARD_REV"
+      - name: Restart a stopped pass chain
+        timeout-minutes: 3
+        env:
+          # PAT: its records must be the bot's, on private cgwalters-forge/operator, and it dispatches poll-apply.yml (actions: write).
+          GH_TOKEN: ${{ secrets.CGWALTERS_BOT_PAT }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/agent-board/bin/agent-board" supervise restart \
+            --config .github/poll/agent-board.json --supervisor-config .github/supervisor/config.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"

@@ -839,9 +839,9 @@ fn poll_read_sts_is_opt_in_and_does_not_change_the_pass_writer() {
         const mint = workflow.split('      - name: Mint the poll read token\n')[1].split('      - name:')[0];
         const read = workflow.split('      - name: Start the agent-board pin bump\n')[1].split('      - name:')[0];
         const expression = (block, key) => new RegExp(`${key}: \\$\\{\\{ (.*) \\}\\}`).exec(block)[1];
-        const evaluate = (source, vars, outcome, token, cancelled = false) => vm.runInNewContext(
+        const evaluate = (source, vars, outcome, token, cancelled = false, chain = false) => vm.runInNewContext(
           source.replaceAll('steps.poll-read-token', 'steps["poll-read-token"]'), {
-            vars, cancelled: () => cancelled,
+            vars, inputs: { chain }, cancelled: () => cancelled, github: { token: 'job-reader' },
             secrets: { CGWALTERS_BOT_PAT: 'legacy-writer' },
             steps: { 'poll-read-token': { outcome, outputs: { token } } },
           });
@@ -860,9 +860,14 @@ fn poll_read_sts_is_opt_in_and_does_not_change_the_pass_writer() {
             for (const outcome of ['success', 'failure', 'cancelled', 'skipped', '']) {
               assert.equal(evaluate(mintGate, vars, outcome, ''), pin === 'enabled' && domain !== '');
               assert.equal(evaluate(readGate, vars, outcome, ''), pin === 'enabled' && (!domain || outcome === 'success'));
+              assert.equal(evaluate(mintGate, vars, outcome, '', false, true), false, 'chain is not the trusted STS caller');
+              assert.equal(evaluate(readGate, vars, 'skipped', '', false, true), pin === 'enabled');
               for (const gate of [mintGate, readGate]) assert.equal(evaluate(gate, vars, outcome, '', true), false);
-              for (const token of ['', 'scoped-reader']) assert.equal(evaluate(credential, vars, outcome, token),
-                domain ? token : 'legacy-writer', 'enabled STS never falls back to the PAT, even for an empty output');
+              for (const token of ['', 'scoped-reader']) {
+                assert.equal(evaluate(credential, vars, outcome, token),
+                  domain ? token : 'legacy-writer', 'enabled STS never falls back to the PAT, even for an empty output');
+                assert.equal(evaluate(credential, vars, 'skipped', token, false, true), domain ? 'job-reader' : 'legacy-writer');
+              }
             }
           }
         }
@@ -3539,7 +3544,11 @@ fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_an
             // code holding the key moves only by a reviewed change here.
             let key_handler = uses.starts_with("cgwalters-forge/actions/app-token@");
             // A local call uses this caller's own reviewed commit, not a ref.
-            if file == "weekly-eval.yml" && uses == "./.github/workflows/weekly-comparison.yml" {
+            if matches!(
+                (file.as_str(), uses),
+                ("weekly-eval.yml", "./.github/workflows/weekly-comparison.yml")
+                    | ("poll-apply.yml", "./.github/workflows/poll.yml")
+            ) {
                 continue;
             }
             let ok = match uses.starts_with(&owner) && file != "review.yml" && !dispatch_wrapper && !composed_piece && !key_handler {
