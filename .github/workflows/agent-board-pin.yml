@@ -68,7 +68,7 @@ jobs:
           function findOwner({ status, created, history } = {}) {
             const scope = status ?? (history ? 'latest' : 'recent');
             const { total_count: count, workflow_runs: runs } = JSON.parse(gh([
-              'api', '--method', 'GET', `repos/${repo}/actions/workflows/poll.yml/runs`,
+              'api', '--method', 'GET', `repos/${repo}/actions/workflows/poll-apply.yml/runs`,
               '-f', `branch=${branch}`, '-f', `per_page=${pageSize}`,
               ...(status ? ['-f', `status=${status}`] : []),
               ...(created ? ['-f', `created=>=${created}`] : []),
@@ -121,7 +121,7 @@ jobs:
 
             // Let poll's existing bounded bootstrap discover and validate state.
             console.log('Dispatching one applying poll run: none active or recent.');
-            gh(['workflow', 'run', 'poll.yml', '--repo', repo, '--ref', branch, '-f', 'apply=true']);
+            gh(['workflow', 'run', 'poll-apply.yml', '--repo', repo, '--ref', branch]);
             console.log('Applying poll dispatch accepted.');
           }
 

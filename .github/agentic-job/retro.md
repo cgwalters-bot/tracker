@@ -20,9 +20,10 @@ extend the window to catch up after outages.
 
 Read dispatch.yml agent-run artifacts and job logs in cgwalters-forge/tracker,
 devspace agent-run artifacts and logs in
-bootc-dev/cgwalters-devspace-sandbox, poll.yml pass logs in tracker, and the
-review bot's findings on the corresponding PRs. Discover the devspace workflow
-names from that repository rather than assuming their names match dispatch.yml.
+bootc-dev/cgwalters-devspace-sandbox, poll.yml and poll-apply.yml pass logs in
+tracker, and the review bot's findings on the corresponding PRs. Discover the
+devspace workflow names from that repository rather than assuming their names
+match dispatch.yml.
 Use summary.json, outcome.json, condensed.log and applied.json when available
 to distinguish inference failures, refused handbacks and applied work. Include
 runs updated in the window even if they started earlier, and do not count an

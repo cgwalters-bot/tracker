@@ -3,29 +3,50 @@
 # epics, starts board work by Priority, WIP and pace, and derives board
 # Status. The configuration is .github/pass.json on the default branch.
 name: poll
-run-name: pass${{ inputs.apply && ' (apply)' || '' }}
+run-name: ${{ inputs.apply && 'pass handoff' || 'pass' }}
 
+# Direct dispatch defaults to preview. Only poll-apply.yml calls this with
+# chain=true; it alone runs applying passes and owns successors. A direct
+# apply runs no pass here but forwards to poll-apply.yml: an applying pass
+# outside the chain would share its one-slot queue and could replace a
+# waiting successor without starting another.
 # The clock is the `next` job: each applying pass starts the next one
 # PASS_INTERVAL_MINUTES after its own start, and `next-fallback` stands in
 # when `next` fails or GitHub never creates it, or when GitHub cancels a
 # started pass for its timeout or a lost runner. There is no schedule: GitHub
 # dropped most scheduled runs, and a waiting scheduled run counts as a newer
-# chain owner. A lost chain can restart from the scheduled pin workflow or a
-# manual dispatch. Its public cursor state comes from a validated
+# chain owner. A lost chain can restart from the supervisor, the scheduled pin
+# workflow or a manual dispatch. Its public cursor state comes from a validated
 # applying predecessor; bootstrap runs discover one.
 # Living status stays disabled until replay records have access-controlled durable storage.
 on:
   workflow_dispatch:
     inputs:
       apply:
-        description: Take the steps; otherwise only preview
+        description: Start an applying pass through poll-apply.yml; otherwise preview
         type: boolean
         default: false
       previous_run_id:
-        description: Preceding applying poll run (empty discovers a trusted predecessor)
+        description: Reserved for successors dispatched before the apply-only cutover
         type: string
         required: false
         default: ''
+  workflow_call:
+    inputs:
+      apply:
+        type: boolean
+        required: true
+      chain:
+        type: boolean
+        default: false
+      previous_run_id:
+        type: string
+        default: ''
+    secrets:
+      CGWALTERS_BOT_PAT:
+        required: true
+      PASS_CACHE_KEY:
+        required: false
 
 permissions: {}
 # The agent-board commit the pass runs. It is given the bot's token, so it is
@@ -39,15 +60,57 @@ env:
   PASS_INTERVAL_MINUTES: 45
 
 jobs:
+  handoff:
+    # A direct apply always forwards, with its previous_run_id (empty, `cold`
+    # or an ID) as given. An old next or next-fallback, which dispatched with
+    # the job token, can also dispatch this workflow after the merge: forward
+    # that request before retiring its history; do not run a second pass. The
+    # group is not the restarters' poll-restart: a supervisor restart waiting
+    # there would replace a waiting handoff and, with no new history yet, not seed it.
+    if: >-
+      ${{ !inputs.chain && inputs.apply && (github.actor != 'github-actions[bot]' || vars.PASS_APPLY == 'enabled') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    concurrency:
+      group: poll-handoff
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Forward to the chain
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PREVIOUS_RUN_ID: ${{ inputs.previous_run_id }}
+          LEGACY: ${{ github.actor == 'github-actions[bot]' }}
+        shell: bash
+        run: |
+          if [[ $LEGACY != true ]]; then
+            gh workflow run poll-apply.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f "previous_run_id=$PREVIOUS_RUN_ID"
+            exit 0
+          fi
+          [[ $PREVIOUS_RUN_ID =~ ^[1-9][0-9]{0,19}$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/poll-apply.yml"
+          runs=$(gh api --method GET "$endpoint/runs" -f branch="$DEFAULT_BRANCH" -f per_page=1 -f exclude_pull_requests=true)
+          # Any new history means the normal successor and recovery paths own it.
+          count=$(jq -er '.total_count | select(type == "number" and . >= 0 and floor == .)' <<< "$runs")
+          jq -e --argjson count "$count" '.workflow_runs | type == "array" and length == ([$count, 1] | min)' <<< "$runs" >/dev/null
+          if [[ $count == 0 ]]; then
+            gh workflow run poll-apply.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f "previous_run_id=$PREVIOUS_RUN_ID"
+          fi
+
   pass:
-    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    if: >-
+      ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (inputs.chain || !inputs.apply) }}
     # One pass at a time; one that is due while another runs waits for it,
     # and a group keeps only the newest waiting run. The group is the job's,
     # not the workflow's, so `next` waiting out its interval holds nothing.
-    # Previews wait in their own group: one there could otherwise replace a
-    # queued applying successor, and with no schedule the chain would stop.
+    # Only chain passes, which start successors, enter `pass`: anything else
+    # there could replace a queued successor, and the chain would stop.
     concurrency:
-      group: ${{ inputs.apply && 'pass' || 'pass-preview' }}
+      group: ${{ inputs.chain && 'pass' || 'pass-preview' }}
       cancel-in-progress: false
     runs-on: ubuntu-26.04
     # The build (10), the join (3) and the pass's own bound (15, plus two
@@ -57,11 +120,13 @@ jobs:
       # Actions comparisons are case-insensitive; pass the same boolean to Node.
       PASS_RESPONSE_CACHE_ENABLED: ${{ vars.PASS_RESPONSE_CACHE == 'enabled' && 'true' || 'false' }}
     # `actions: write` starts dispatch.yml and review.yml runs with the job
-    # token; the identity token is the tailnet join's.
+    # token; the identity token is the tailnet join's. `pull-requests: read`
+    # is for the chain's pin PR check.
     permissions:
       contents: read
       actions: write
       id-token: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,32 +215,35 @@ jobs:
           function validate(env = process.env, get = api) {
             let id = env.PREVIOUS_RUN_ID;
             const root = `repos/${env.GITHUB_REPOSITORY}/actions`;
+            const workflows = new Map([['poll-apply.yml', 'chain / pass'], ['poll.yml', 'pass']]);
+            const applying = run => (run.event === 'schedule' && run.path === '.github/workflows/poll.yml') ||
+              (run.event === 'workflow_dispatch' && run.display_title === 'pass (apply)');
             if (!id) {
-              const listed = get(`${root}/workflows/poll.yml/runs?branch=${encodeURIComponent(env.DEFAULT_BRANCH)}&per_page=100`).workflow_runs;
-              if (!Array.isArray(listed) || listed.length > 100) throw new Error('invalid run listing');
-              const previous = listed.filter(run => RUN_ID.test(String(run.id)) &&
-                BigInt(run.id) < BigInt(env.GITHUB_RUN_ID) && run.head_branch === env.DEFAULT_BRANCH &&
-                (run.event === 'schedule' || (run.event === 'workflow_dispatch' && run.display_title === 'pass (apply)')) &&
-                run.conclusion !== 'cancelled').sort((a, b) => BigInt(a.id) > BigInt(b.id) ? -1 : 1)[0];
-              if (!previous) return null;
-              id = String(previous.id);
+              // Seed the new history from a legacy apply if it has no predecessor yet.
+              for (const file of workflows.keys()) {
+                const listed = get(`${root}/workflows/${file}/runs?branch=${encodeURIComponent(env.DEFAULT_BRANCH)}&per_page=100`).workflow_runs;
+                if (!Array.isArray(listed) || listed.length > 100) throw new Error('invalid run listing');
+                const previous = listed.filter(run => RUN_ID.test(String(run.id)) &&
+                  BigInt(run.id) < BigInt(env.GITHUB_RUN_ID) && run.head_branch === env.DEFAULT_BRANCH &&
+                  applying(run) && run.conclusion !== 'cancelled').sort((a, b) => BigInt(a.id) > BigInt(b.id) ? -1 : 1)[0];
+                if (previous) { id = String(previous.id); break; }
+              }
             }
-            if (!RUN_ID.test(id) || id === env.GITHUB_RUN_ID) return null;
+            if (!RUN_ID.test(id) || BigInt(id) >= BigInt(env.GITHUB_RUN_ID)) return null;
             const run = get(`${root}/runs/${id}`);
-            const workflow = get(`${root}/workflows/poll.yml`);
+            const file = run.path?.replace(/^\.github\/workflows\//, '');
+            if (!workflows.has(file) || run.path !== `.github/workflows/${file}`) return null;
+            const workflow = get(`${root}/workflows/${file}`);
             if (String(run.id) !== id || run.workflow_id !== workflow.id ||
-                run.path !== '.github/workflows/poll.yml' ||
                 run.repository?.full_name !== env.GITHUB_REPOSITORY ||
                 run.head_repository?.full_name !== env.GITHUB_REPOSITORY ||
-                run.head_branch !== env.DEFAULT_BRANCH ||
-                !(run.event === 'schedule' ||
-                  (run.event === 'workflow_dispatch' && run.display_title === 'pass (apply)'))) return null;
+                run.head_branch !== env.DEFAULT_BRANCH || !applying(run)) return null;
             // Require the state-writing job to have finished, not the whole workflow.
             const key = cacheKey(id, run.run_attempt);
             const jobs = get(key ? `${root}/runs/${id}/attempts/${run.run_attempt}/jobs?per_page=100` :
               `${root}/runs/${id}/jobs?filter=latest&per_page=100`);
             if (!Array.isArray(jobs.jobs) || jobs.total_count !== jobs.jobs.length || jobs.jobs.length > 100) return null;
-            const passes = jobs.jobs.filter(job => job.name === 'pass');
+            const passes = jobs.jobs.filter(job => job.name === workflows.get(file));
             return passes.length === 1 && passes[0].status === 'completed' &&
               ['success', 'failure'].includes(passes[0].conclusion) ? { id, key } : null;
           }
@@ -413,11 +481,7 @@ jobs:
           GH_TOKEN: ${{ secrets.CGWALTERS_BOT_PAT }}
           DISPATCH_TOKEN: ${{ github.token }}
           AGENT_BOARD: ${{ runner.temp }}/agent-board/bin/agent-board
-          # A scheduled pass applies once the operator sets PASS_APPLY; a
-          # pass started by hand applies only when asked to.
-          APPLY: >-
-            ${{ ((github.event_name == 'schedule' && vars.PASS_APPLY == 'enabled') ||
-            (github.event_name == 'workflow_dispatch' && inputs.apply)) && '--apply' || '' }}
+          APPLY: ${{ inputs.apply && '--apply' || '' }}
         shell: bash
         # The caps of the first scheduled passes, until they have been
         # watched; stderr too, so that the summary says why a pass failed.
@@ -438,8 +502,7 @@ jobs:
         id: state
         if: >-
           ${{ !cancelled() && (steps.pass.outcome == 'success' || steps.pass.outcome == 'failure') &&
-          ((github.event_name == 'schedule' && vars.PASS_APPLY == 'enabled') ||
-          (github.event_name == 'workflow_dispatch' && inputs.apply)) }}
+          inputs.apply }}
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
@@ -472,9 +535,11 @@ jobs:
       # Threat: these two in-org reads do not need the long-lived bot writer
       # credential. Opt in only after the org's tracker-poll-reads policy lands;
       # an enabled exchange failure must not fall back to the PAT.
+      # The existing policy trusts poll.yml, not the poll-apply.yml caller.
+      # Until that caller is trusted, the chain reads with its job token.
       - name: Mint the poll read token
         id: poll-read-token
-        if: ${{ !cancelled() && vars.AGENT_BOARD_PIN == 'enabled' && vars.POLL_READ_STS_DOMAIN != '' }}
+        if: ${{ !cancelled() && !inputs.chain && vars.AGENT_BOARD_PIN == 'enabled' && vars.POLL_READ_STS_DOMAIN != '' }}
         timeout-minutes: 1
         uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
         with:
@@ -482,10 +547,10 @@ jobs:
           scope: cgwalters-forge
           identity: tracker-poll-reads
       - name: Start the agent-board pin bump
-        if: ${{ !cancelled() && vars.AGENT_BOARD_PIN == 'enabled' && (vars.POLL_READ_STS_DOMAIN == '' || steps.poll-read-token.outcome == 'success') }}
+        if: ${{ !cancelled() && vars.AGENT_BOARD_PIN == 'enabled' && (vars.POLL_READ_STS_DOMAIN == '' || inputs.chain || steps.poll-read-token.outcome == 'success') }}
         timeout-minutes: 2
         env:
-          GH_TOKEN: ${{ vars.POLL_READ_STS_DOMAIN == '' && secrets.CGWALTERS_BOT_PAT || steps.poll-read-token.outputs.token }}
+          GH_TOKEN: ${{ vars.POLL_READ_STS_DOMAIN == '' && secrets.CGWALTERS_BOT_PAT || (inputs.chain && github.token || steps.poll-read-token.outputs.token) }}
           DISPATCH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         shell: bash
@@ -536,8 +601,7 @@ jobs:
       cancel-in-progress: true
     if: >-
       ${{ !cancelled() && (needs.pass.result == 'success' || needs.pass.result == 'failure') && vars.PASS_APPLY == 'enabled' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      (github.event_name == 'schedule' || inputs.apply) }}
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.chain && inputs.apply }}
     runs-on: ubuntu-26.04
     # The verified download, the interval's wait, and the pinned dispatch's
     # retries, whose backoff adds to each request's own timeout: without a
@@ -637,8 +701,8 @@ jobs:
           if [[ $RELEASE_TRAIN == dry-run || $RELEASE_TRAIN == apply ]]; then
             train=(--train-workflow release-train.yml --train-stale-minutes 60)
           fi
-          "$RUNNER_TEMP/agent-board/bin/agent-board" pass next --workflow poll.yml \
-            --branch "$DEFAULT_BRANCH" --input apply=true --input "previous_run_id=$GITHUB_RUN_ID" --apply-title 'pass (apply)' \
+          "$RUNNER_TEMP/agent-board/bin/agent-board" pass next --workflow poll-apply.yml \
+            --branch "$DEFAULT_BRANCH" --input "previous_run_id=$GITHUB_RUN_ID" --apply-title 'pass (apply)' \
             --wait-minutes "$PASS_INTERVAL_MINUTES" "${supervisor[@]}" "${train[@]}"
 
   # Best-effort recovery when `next` fails or never runs, including a missing
@@ -655,8 +719,7 @@ jobs:
       ${{ !cancelled() &&
       (needs.next.result == 'failure' || needs.next.result == 'skipped' || needs.next.result == '' || needs.next.result == 'cancelled') &&
       vars.PASS_APPLY == 'enabled' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply)) }}
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.chain && inputs.apply }}
     runs-on: ubuntu-26.04
     timeout-minutes: 55
     # `checks: read` reads the cancelled pass job's annotations.
@@ -681,7 +744,7 @@ jobs:
           if [[ $PASS_RESULT == cancelled || $NEXT_RESULT == cancelled ]]; then
             name=pass; [[ $PASS_RESULT == cancelled ]] || name=next
             job=$(timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" -f filter=latest \
-              --jq "first(.jobs[] | select(.name == \"$name\" and .started_at != null) | .id) // empty")
+              --jq "first(.jobs[] | select(.name == \"chain / $name\" and .started_at != null) | .id) // empty")
             [[ -n $job ]] || { echo "the $name job never started; not recovering"; exit 0; }
             ended=$(timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" -f per_page=100 \
               --jq '[.[] | select(.annotation_level == "failure") | .message] |
@@ -702,7 +765,7 @@ jobs:
           for page in 1 2; do
             # Full run pages can exceed Linux's per-argument limit. Read one
             # response on stdin and retain only the fields the check uses.
-            listed=$(timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/poll.yml/runs" \
+            listed=$(timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/poll-apply.yml/runs" \
               -f branch="$DEFAULT_BRANCH" -f exclude_pull_requests=true -f per_page=100 -f page="$page" |
               jq -ces 'if length == 1 and (.[0].workflow_runs | type) == "array"
                 then .[0].workflow_runs | map({id, head_branch, status, event, created_at, display_title})
@@ -724,4 +787,4 @@ jobs:
               (.event == "schedule" or (.event == "workflow_dispatch" and .display_title == "pass (apply)")) and
               ([created, .id] > [($me | created), $id])) | .id) // empty' <<< "$runs")
           if [[ -n $newer ]]; then echo "run $newer continues the chain; not starting another"; exit 0; fi
-          timeout 30s gh workflow run poll.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f apply=true -f "previous_run_id=$GITHUB_RUN_ID"
+          timeout 30s gh workflow run poll-apply.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f "previous_run_id=$GITHUB_RUN_ID"

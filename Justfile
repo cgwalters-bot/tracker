@@ -1268,7 +1268,7 @@ test-poll-next:
     const path = require('node:path');
     const poll = fs.readFileSync('.github/workflows/poll.yml', 'utf8');
     const interval = /^ {2}PASS_INTERVAL_MINUTES: (45)$/m.exec(poll)?.[1], step = /^ {6}- name: Start the next pass .*\n((?: {8}.*\n)+)/m.exec(poll)?.[1];
-    assert.ok(interval && step && poll.includes('group: \u0024{' + "{ inputs.apply && 'pass' || 'pass-preview' }}"), 'the 45-minute interval, the next pass step, and previews kept out of the applying pass group');
+    assert.ok(interval && step && poll.includes('group: \u0024{' + "{ inputs.chain && 'pass' || 'pass-preview' }}"), 'the 45-minute interval, the next pass step, and non-chain runs kept out of the chain pass group');
     assert.match(step, /^ {10}RELEASE_TRAIN: \$\{\{ vars\.RELEASE_TRAIN \}\}$/m);
     const script = /^ {8}run: \|\n((?: {10}.*\n)+)/m.exec(step)[1].replace(/^ {10}/gm, '');
     const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'poll-next-'));
@@ -1278,7 +1278,7 @@ test-poll-next:
     const run = (env) => execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
       env: { PATH: process.env.PATH, RUNNER_TEMP: temp, DEFAULT_BRANCH: 'main', GITHUB_RUN_ID: '42', SUPERVISOR: '', RELEASE_TRAIN: '', PASS_INTERVAL_MINUTES: interval, ...env },
     }).toString().trimEnd().split('\n');
-    const base = ['pass', 'next', '--workflow', 'poll.yml', '--branch', 'main', '--input', 'apply=true',
+    const base = ['pass', 'next', '--workflow', 'poll-apply.yml', '--branch', 'main',
       '--input', 'previous_run_id=42', '--apply-title', 'pass (apply)', '--wait-minutes', interval];
     const supervisor = ['--supervisor-workflow', 'supervisor.yml', '--supervisor-stale-minutes', '30',
       '--supervisor-input', 'prompt=', '--supervisor-input', 'session=false'];
@@ -1308,15 +1308,15 @@ test-poll-next:
     const gate = /^ {4}if: >-\n((?: {6}.*\n)+)/m.exec(fallback)[1].trim().replace(/^\$\{\{ | \}\}$/g, '');
     const product = (...lists) => lists.reduce((rows, list) => rows.flatMap(row => list.map(item => [...row, item])), [[]]);
     const results = ['success', 'failure', 'cancelled', 'skipped', ''];
-    for (const [result, pass, cancelled, apply, event, applying, ref] of product(results, results, [false, true], ['', 'enabled', 'disabled'],
-      ['schedule', 'workflow_dispatch', 'push'], [false, true], ['refs/heads/main', 'refs/heads/other', 'refs/tags/main'])) {
+    for (const [result, pass, cancelled, apply, chain, applying, ref] of product(results, results, [false, true], ['', 'enabled', 'disabled'],
+      [false, true], [false, true], ['refs/heads/main', 'refs/heads/other', 'refs/tags/main'])) {
       const got = require('node:vm').runInNewContext(gate, {
         cancelled: () => cancelled, needs: { pass: { result: pass }, next: { result } }, vars: { PASS_APPLY: apply },
-        github: { ref, event_name: event, event: { repository: { default_branch: 'main' } } },
-        inputs: { apply: applying }, format: (template, branch) => template.replace('{0}', branch),
+        github: { ref, event: { repository: { default_branch: 'main' } } },
+        inputs: { apply: applying, chain }, format: (template, branch) => template.replace('{0}', branch),
       });
       assert.equal(got, ['failure', 'skipped', '', 'cancelled'].includes(result) && !cancelled &&
-        apply === 'enabled' && ref === 'refs/heads/main' && (event === 'schedule' || (event === 'workflow_dispatch' && applying)));
+        apply === 'enabled' && ref === 'refs/heads/main' && chain && applying);
     }
     assert.match(fallback, /^ {4}timeout-minutes: 55$/m);
     assert.match(fallback, /^ {4}permissions:\n {6}actions: write\n {6}checks: read\n {4}steps:/m);
@@ -1340,12 +1340,12 @@ test-poll-next:
     `, { mode: 0o755 });
       fs.writeFileSync(path.join(sandbox, 'date'), '#!/bin/bash\nif [[ $1 == -d ]]; then printf "1000\\n"; else printf "%s\\n" "$NOW"; fi\n', { mode: 0o755 });
       fs.writeFileSync(path.join(sandbox, 'sleep'), '#!/bin/bash\nprintf "sleep %s\\n" "$*"\n', { mode: 0o755 });
-      const dispatch = 'workflow run poll.yml --repo owner/repo --ref main -f apply=true -f previous_run_id=42';
+      const dispatch = 'workflow run poll-apply.yml --repo owner/repo --ref main -f previous_run_id=42';
       const me = { id: 42, created_at: '2026-11-02T17:51:00Z', head_branch: 'main', event: 'workflow_dispatch', display_title: 'pass (apply)', status: 'in_progress' };
       const rows = runs => JSON.stringify({ workflow_runs: runs });
       const log = 'Recovery dependencies: pass=<> next=<skipped>';
       const callsPath = path.join(sandbox, 'calls');
-      const jobs = (started, next = 'x') => JSON.stringify({ jobs: [{ id: 7, name: 'next', started_at: next }, { id: 9, name: 'pass', started_at: started }] }), next = started => jobs('x', started);
+      const jobs = (started, next = 'x') => JSON.stringify({ jobs: [{ id: 7, name: 'chain / next', started_at: next }, { id: 9, name: 'chain / pass', started_at: started }] }), next = started => jobs('x', started);
       const recover = (env = {}) => {
         fs.writeFileSync(callsPath, '');
         return require('node:child_process').spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', recovery], {
@@ -1354,7 +1354,7 @@ test-poll-next:
         });
       };
       const calls = () => fs.readFileSync(callsPath, 'utf8').trim().split('\n').map(JSON.parse);
-      const recovered = (env, stop = /workflow run poll.yml/, count) => {
+      const recovered = (env, stop = /workflow run poll-apply.yml/, count) => {
         const got = recover(env), what = JSON.stringify(env);
         assert.equal(got.status, 0, got.stderr);
         assert.equal(got.stdout.split('\n')[0], `Recovery dependencies: pass=<${env.PASS_RESULT ?? ''}> next=<${env.NEXT_RESULT ?? 'skipped'}>`, what);

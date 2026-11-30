@@ -4,13 +4,13 @@
 
 The coordinator picks work from the
 [board](https://github.com/orgs/cgwalters-forge/projects/1) and dispatches
-it. It runs here, as `poll.yml`: a chain of `agent-board pass` runs follows
+it. It runs here, as `poll-apply.yml`: a chain of `agent-board pass` runs follows
 pull requests, plans and applies the operator's epics, schedules board work
-and derives board Status (the README's "The pass"). A dispatch with
-`apply=true` writes; a plain dispatch only previews, in the run's summary.
-The repository variable `PASS_APPLY` gates the chain: while it is `enabled`,
-each applying pass starts the next and the hourly pin workflow checks for a
-stopped chain. To keep the chain stopped, follow the shutdown steps in
+and derives board Status (the README's "The pass"). Dispatch `poll.yml` for
+a preview in the run summary. Dispatch `poll-apply.yml`, or `poll.yml -f
+apply=true`, which forwards to it, to apply and start the chain. The repository
+variable `PASS_APPLY` gates successors and automatic recovery, not manual
+applies. To keep the chain stopped, follow the shutdown steps in
 [The pass](../README.md#the-pass). A person at a machine with only credentials
 checks on it, manually dispatches work
 it does not dispatch, and answers questions it cannot answer. Everything they need
@@ -71,9 +71,9 @@ override them: `AGENT`, `AGENT_MODEL`, `INFERENCE_URL`,
 `gh secret list -o cgwalters-forge` show the names; the secret's value is
 cgwalters' to store, and the bot never copies or prints it. The inference
 proxy and the tailnet the runs join are on a host of his, with its own policy,
-and are not brought up from here. A manual `poll.yml` run with `apply=true`
-can write even with `PASS_APPLY` unset; the variable gates the successor
-chain, not that manual input.
+and are not brought up from here. A manual `poll.yml` run with `apply=true`,
+or a `poll-apply.yml` dispatch, can write even with `PASS_APPLY` unset;
+the variable gates the successor chain, not a manual apply.
 
 ## Dispatching a run
 
@@ -624,7 +624,7 @@ its owner explicitly relocates or retires it. Manual means `workflow_dispatch`.
 | Caller | Entry points and dependency | Disposition |
 | --- | --- | --- |
 | [dispatch.yml](../.github/workflows/dispatch.yml) | Manual/API from pass, supervisor, CLI and report callers; resolves profiles/pools/bounds and calls the actions wrapper (different SHAs for review and non-review). | Move only the non-review kinds, with admission replay and disabled runner map. Keep `review-gate`/`review` in tracker's `dispatch.yml`: [forge-sync](../.github/forge-sync/repos.json) expects that pinned review job there, and it publishes with the base repository's job token. Keep the review lane absent or `REVIEW_DISPATCH` off on infra unless the paced-review rollout moves it separately. |
-| [poll.yml](../.github/workflows/poll.yml) | Ten-minute cron, manual apply/preview, successor and recovery dispatch; `.github/pass.json`, fix bounds, `just build-agent-board`. `next` can also wake supervisor, release train and maintain-shadow; pass can request a pin bump. | Move as a single chain, including its readers of stored run references. |
+| [poll.yml](../.github/workflows/poll.yml), [poll-apply.yml](../.github/workflows/poll-apply.yml) | Manual preview, or an apply forwarded to the chain, in `poll.yml`; chain, successors and recovery in `poll-apply.yml`; `.github/pass.json`, fix bounds, `just build-agent-board`. `next` can also wake supervisor, release train and maintain-shadow; pass can request a pin bump. | Move as a single chain, including its readers of stored run references. |
 | [supervisor.yml](../.github/workflows/supervisor.yml) | Two crons, poll wake-up, manual prompt/session and request-issue comment. Uses `.github/{poll/agent-board,supervisor/config,usage/config}.json`, pools and supervisor bounds. | Pause through the handoff unless health can read both hosts as described below, even if the executor stays on tracker. Move health/judge/execute only after resolving event delivery: tracker comments do not trigger infra, and the session guard compares the publication repo to the caller. No second executor. |
 | [session.yml](../.github/workflows/session.yml), [review-send.yml](../.github/workflows/review-send.yml) | Manual session uses session config/profile, poll and supervisor config; review-send reads issue/comment events and the poll review allowlist. | Keep: publication and operator gestures belong to the original issues. |
 | [agent-board-pin.yml](../.github/workflows/agent-board-pin.yml) | Hourly/manual or pass wake-up; `just bump-agent-board` rewrites matching workflow pins in its own checkout. | Pause bumps until each host has a verified publication route for its pin set, as described below. |
@@ -979,7 +979,7 @@ retained shadow before relying on its comparisons.
   included, a comment reaches no pass at all.
 
 "The next pass" is the pass's cadence: every `PASS_INTERVAL_MINUTES` (45) by
-the chain in `poll.yml`. The hourly pin workflow can restart a stopped chain
+   the chain in `poll-apply.yml`. The hourly pin workflow can restart a stopped chain
 when `PASS_APPLY` is `enabled`; see [The pass](../README.md#the-pass).
 
 ## Recovery drill
@@ -999,13 +999,13 @@ the credentials above brings up a coordinator from nothing:
    it with `gh run watch RUN -R cgwalters-forge/tracker --exit-status`.
    It succeeds, and its summary previews
    the epics and pull requests the board and `gh pr list` show as open.
-   This preview writes nothing and starts no next pass. Resuming the board
-   is a different step, `-f apply=true` with `PASS_APPLY` `enabled`: that
+   This preview makes no board writes and starts no next pass. Resuming the board
+   is a different step, `gh workflow run poll-apply.yml` with `PASS_APPLY` `enabled`: that
    run starts a chain, and if one is already running, whichever chain has
    the older run stops at its next dispatch, leaving one. Two runs started
    within moments of each other's check can still both continue, and the
    surviving run can still fail or be cancelled, so check `gh run list -R
-   cgwalters-forge/tracker -w poll.yml` a pass later.
+   cgwalters-forge/tracker -w poll-apply.yml` a pass later.
 5. Dispatch one research run, `gh workflow run dispatch.yml -R
    cgwalters-forge/tracker -f kind=research -f repo=cgwalters-forge/tracker
    -f item=507 -f task="$(cat BRIEFFILE)"`, with a brief asking for a short
@@ -1208,12 +1208,12 @@ timeout and explicit dispatch/write/Status caps. This repository's
 mapping and tailnet configuration; it is an example, not an installer.
 Its direct tailnet call does not forward the wrappers' tailnet variables:
 adapt that action call with your own inputs or organization entry too.
-Preview by hand, then try a small explicit apply, verify receipts and a
-second idle pass in staging, and only then start the chain: set
-`PASS_APPLY=enabled`, run `gh workflow run poll.yml -f apply=true`, and
+Preview by hand (`poll.yml`), then try a small explicit apply, verify
+receipts and a second idle pass in staging, and only then start the chain: set
+`PASS_APPLY=enabled`, run `gh workflow run poll-apply.yml`, and
 check that its `next` job started a new `pass (apply)` run. There is no
 schedule; unsetting the variable stops the chain but does not prevent a
-manual `apply=true`.
+manual apply.
 Never run two appliers against one board.
 
 ### Repository variables and secrets checklist
