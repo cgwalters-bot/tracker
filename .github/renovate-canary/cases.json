@@ -1,0 +1,65 @@
+{
+  "image": "ghcr.io/renovatebot/renovate:45.4.0@sha256:fee4fdbe137e25cfaa5f4a53f6be4869afae9fd6e32dc94c8855554d8f020f89",
+  "template": "{{depName}}/.github/workflows/cgwalters-review.yml@{{#if newDigest}}{{newDigest}}{{#if newValue}} # {{newValue}}{{/if}}{{/if}}{{#unless newDigest}}{{newValue}}{{/unless}}",
+  "scope": [
+    {"matchPackageNames": ["*"], "enabled": false}
+  ],
+  "offline": [
+    {"matchDepNames": ["cgwalters-forge/actions"], "matchCurrentValue": "/^v\\d/", "overrideDatasource": "git-tags", "overridePackageName": "file:///fixture/actions"},
+    {"matchDepNames": ["cgwalters-forge/actions"], "matchCurrentValue": "!/^v\\d/", "overrideDatasource": "git-refs", "overridePackageName": "file:///fixture/actions"}
+  ],
+  "strategies": {
+    "release-tag": {
+      "refs": {"old": "v0.1.0", "current": "v0.2.0"},
+      "rules": [
+        {"matchManagers": ["github-actions"], "matchDepTypes": ["workflow"], "matchDepNames": ["cgwalters-forge/actions"], "matchCurrentValue": "/^v\\d/", "enabled": true},
+        {"matchManagers": ["github-actions"], "matchDepNames": ["cgwalters-forge/actions"], "matchUpdateTypes": ["digest"], "enabled": false}
+      ],
+      "expected": {
+        "older": ["@{c4} # v0.2.0"],
+        "mislabelled": ["@{c4} # v0.2.0"]
+      },
+      "refused": ["mislabelled"]
+    },
+    "release-tag-with-digest": {
+      "refs": {"old": "v0.1.0", "current": "v0.2.0"},
+      "rules": [
+        {"matchManagers": ["github-actions"], "matchDepTypes": ["workflow"], "matchDepNames": ["cgwalters-forge/actions"], "matchCurrentValue": "/^v\\d/", "enabled": true}
+      ],
+      "expected": {
+        "older": ["@{c4} # v0.2.0"],
+        "newer": ["@{c4} # v0.2.0"],
+        "mislabelled": ["@{c4} # v0.2.0", "@{c2} # v0.1.0"]
+      },
+      "refused": ["mislabelled", "newer"]
+    },
+    "named-branch": {
+      "refs": {"old": "release", "current": "release"},
+      "rules": [
+        {"matchManagers": ["github-actions"], "matchDepTypes": ["workflow"], "matchDepNames": ["cgwalters-forge/actions"], "matchCurrentValue": "!/^v\\d/", "enabled": true}
+      ],
+      "expected": {
+        "older": ["@{c4} # release"],
+        "newer": ["@{c4} # release"],
+        "mislabelled": ["@{c4} # release"]
+      },
+      "refused": ["mislabelled", "newer"]
+    }
+  },
+  "cases": {
+    "older": "@{c2} # {old}",
+    "equal": "@{c4} # {current}",
+    "newer": "@{c5} # {current}",
+    "divergent": "@{d1} # side",
+    "mislabelled": "@{d1} # {old}",
+    "bare": "@{c2}",
+    "train": "@{c2} # main, agentic-job v0.6.18 (actions#67)",
+    "main": "@main"
+  },
+  "shapes": {
+    "bare": "^@[0-9a-f]{40}$",
+    "train": "^@[0-9a-f]{40} # main, ",
+    "main": "^@main$"
+  },
+  "nonYaml": [".github/agentic-job/config-test/tests/config.rs"]
+}

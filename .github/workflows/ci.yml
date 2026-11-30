@@ -3115,6 +3115,136 @@ jobs:
           sys.exit(failed)
           PY
 
+  # A pinned Renovate dry run, without network or credentials, over fixture
+  # pins of the actions wrappers (#1953); docs/renovate-canary.md says what
+  # it shows. Renovate is not enabled for them anywhere by this.
+  renovate-canary:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare Renovate's proposed pin moves with the expected ones
+        shell: node {0}
+        run: |
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const os = require('node:os');
+          const path = require('node:path');
+          const { execFileSync, spawnSync } = require('node:child_process');
+          const canary = JSON.parse(fs.readFileSync('.github/renovate-canary/cases.json', 'utf8'));
+          const engine = (process.env.CONTAINER_ENGINE || 'docker').split(' ');
+          const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'renovate-canary-'));
+          // Renovate runs as its own user in the container.
+          fs.chmodSync(temp, 0o755);
+          process.on('exit', () => fs.rmSync(temp, { recursive: true, force: true }));
+          const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8',
+            env: { ...process.env, GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.com',
+              GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.com' } }).trim();
+          const wrapper = 'cgwalters-forge/actions/.github/workflows/cgwalters-review.yml';
+
+          // The wrappers repository: main is c1..c5 with release tags at c2 and c4,
+          // the reviewed checkpoint c4 is also the release branch, and d1 is a
+          // commit off c2 that main never merged.
+          const upstream = path.join(temp, 'actions');
+          const sha = {};
+          git(temp, 'init', '-q', '-b', 'main', upstream);
+          for (let i = 1; i <= 5; i++) {
+            git(upstream, 'commit', '-q', '--allow-empty', '-m', `c${i}`);
+            sha[`c${i}`] = git(upstream, 'rev-parse', 'HEAD');
+          }
+          git(upstream, 'tag', '-a', 'v0.1.0', '-m', 'v0.1.0', sha.c2);
+          git(upstream, 'tag', '-a', 'v0.2.0', '-m', 'v0.2.0', sha.c4);
+          git(upstream, 'branch', 'release', sha.c4);
+          git(upstream, 'checkout', '-q', '-b', 'side', sha.c2);
+          git(upstream, 'commit', '-q', '--allow-empty', '-m', 'd1');
+          sha.d1 = git(upstream, 'rev-parse', 'HEAD');
+          git(upstream, 'checkout', '-q', 'main');
+          const fill = (text, refs) => text.replace(/\{(\w+)\}/g, (_, k) => sha[k] ?? refs[k]);
+          const forward = (from, to) => from !== to && spawnSync('git', ['-C', upstream, 'merge-base', '--is-ancestor', from, to]).status === 0;
+
+          // The subset of Handlebars in Renovate's replacement template.
+          const render = (t, v) => {
+            for (let prev; prev !== t;) {
+              prev = t;
+              t = t.replace(/\{\{#(if|unless) (\w+)\}\}((?:(?!\{\{[#/]).)*?)\{\{\/\1\}\}/s, (_, op, k, body) => !!v[k] === (op === 'if') ? body : '');
+            }
+            return t.replace(/\{\{(\w+)\}\}/g, (_, k) => v[k] ?? '');
+          };
+
+          // Every caller file the release train edits outside .github/workflows
+          // is a non-YAML fixture Renovate must leave alone.
+          const train = JSON.parse(fs.readFileSync('.github/release-train/config.json', 'utf8'));
+          const trainFiles = train.callers.flatMap(c => c.files).filter(f => !f.startsWith('.github/workflows/'));
+          assert.deepEqual([...new Set(trainFiles)].sort(), [...canary.nonYaml].sort(), 'cases.json nonYaml must list the train\'s non-YAML caller files');
+
+          // Every wrapper reference here has a shape the fixture covers.
+          for (const file of fs.readdirSync('.github/workflows').filter(f => f.endsWith('.yml'))) {
+            for (const [, ref] of fs.readFileSync(`.github/workflows/${file}`, 'utf8').matchAll(/uses: cgwalters-forge\/actions\/\.github\/workflows\/[\w.-]+(@.*)$/gm)) {
+              assert.ok(Object.values(canary.shapes).some(s => new RegExp(s).test(ref)), `${file}: no fixture case covers ${ref}`);
+            }
+          }
+
+          for (const [name, strategy] of Object.entries(canary.strategies)) {
+            const repo = path.join(temp, name);
+            fs.mkdirSync(path.join(repo, '.github/workflows'), { recursive: true });
+            const files = {};
+            for (const [c, ref] of Object.entries(canary.cases)) {
+              files[`.github/workflows/${c}.yml`] = `on: push\njobs:\n  ${c}:\n    uses: ${wrapper}${fill(ref, strategy.refs)}\n`;
+            }
+            files['.github/workflows/unrelated.yml'] = 'on: push\njobs:\n  unrelated:\n    runs-on: ubuntu-26.04\n    steps:\n' +
+              '      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0\n      - uses: cgwalters-forge/actions/tailscale@main\n';
+            for (const f of canary.nonYaml) files[f] = `const PIN: &str = "${wrapper}${fill(canary.cases.train, {})}";\n`;
+            files['renovate.json'] = JSON.stringify({ enabledManagers: ['github-actions'], packageRules: [...canary.scope, ...strategy.rules, ...canary.offline] });
+            for (const [f, text] of Object.entries(files)) {
+              fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
+              fs.writeFileSync(path.join(repo, f), text);
+            }
+            git(temp, 'init', '-q', '-b', 'main', repo);
+            git(repo, 'add', '-A');
+            git(repo, 'commit', '-q', '-m', 'fixture');
+
+            // The placeholder token satisfies the manager's check; there is no network to send it to.
+            const run = spawnSync(engine[0], [...engine.slice(1), 'run', '--rm', '--network=none', '--tmpfs', '/tmp:rw,exec',
+              '-v', `${repo}:/repo:ro`, '-v', `${upstream}:/fixture/actions:ro`, '-w', '/repo',
+              '-e', 'LOG_LEVEL=debug', '-e', 'LOG_FORMAT=json', '-e', 'RENOVATE_PLATFORM=local', '-e', 'RENOVATE_DRY_RUN=lookup',
+              '-e', 'RENOVATE_ONBOARDING=false', '-e', 'RENOVATE_HOST_RULES=[{"hostType":"github","matchHost":"api.github.com","token":"offline-fixture"}]',
+              canary.image], { encoding: 'utf8', maxBuffer: 1 << 28 });
+            const logs = run.stdout.split('\n').filter(Boolean).map(l => JSON.parse(l));
+            assert.equal(run.status, 0, `${name}: renovate exited ${run.status}\n${run.stderr}\n${run.stdout.slice(-4000)}`);
+            assert.deepEqual(logs.filter(l => l.level >= 50).map(l => l.msg), [], `${name}: renovate logged errors`);
+            const found = logs.find(l => l.msg === 'packageFiles with updates').config;
+            assert.deepEqual(Object.keys(found), ['github-actions'], `${name}: managers`);
+
+            // The lookup lists every update; the update-type rules drop some only
+            // when Renovate flattens them, which it logs as a count.
+            const dropped = new Set(strategy.rules.filter(r => r.enabled === false).flatMap(r => r.matchUpdateTypes));
+            const flattened = Number(/^(\d+) flattened updates found/.exec(logs.find(l => / flattened updates found/.test(l.msg)).msg)[1]);
+            const proposed = {}, refused = [];
+            for (const { packageFile, deps } of found['github-actions']) {
+              assert.ok(packageFile in files && !canary.nonYaml.includes(packageFile), `${name}: unexpected ${packageFile}`);
+              const c = path.basename(packageFile, '.yml');
+              for (const dep of deps) {
+                for (const update of (dep.updates ?? []).filter(u => !dropped.has(u.updateType))) {
+                  assert.equal(dep.autoReplaceStringTemplate, canary.template, `${name}/${c}: replacement template changed`);
+                  const before = files[packageFile];
+                  assert.ok(before.includes(dep.replaceString), `${name}/${c}: ${dep.replaceString}`);
+                  const after = before.replace(dep.replaceString, render(dep.autoReplaceStringTemplate, { ...dep, ...update }));
+                  const changed = after.split('\n').filter((l, i) => l !== before.split('\n')[i]);
+                  assert.equal(changed.length, 1, `${name}/${c}: one changed line`);
+                  (proposed[c] ??= []).push(changed[0].replace(`    uses: ${wrapper}`, ''));
+                  if (!forward(dep.currentDigest, update.newDigest)) refused.push(c);
+                }
+              }
+            }
+            const expected = Object.fromEntries(Object.entries(strategy.expected).map(([c, refs]) => [c, refs.map(r => fill(r, {}))]));
+            assert.deepEqual(proposed, expected, `${name}: proposed pin moves`);
+            assert.equal(Object.values(proposed).flat().length, flattened, `${name}: Renovate's own count of updates`);
+            assert.deepEqual([...new Set(refused)].sort(), [...strategy.refused].sort(), `${name}: moves the ancestry check must refuse`);
+            console.log(`${name}: ${flattened} proposals as expected; ancestry refuses ${strategy.refused.join(', ') || 'none'}`);
+          }
+
   # The deployment code may only shrink (#890): a change fails if it adds
   # any file but a workflow, JSON, TOML, markdown or the config test crate's
   # test source and lockfile, or if it grows the
@@ -3151,7 +3281,7 @@ jobs:
   # Require only ci in the ruleset, on both PR and merge-group commits.
   ci:
     if: ${{ always() }}
-    needs: [test, lint, config, shrink]
+    needs: [test, lint, config, renovate-canary, shrink]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
