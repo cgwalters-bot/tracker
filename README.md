@@ -34,7 +34,9 @@ fresh machine from credentials alone, how to dispatch a run and where its
 state is. [docs/credentials.md](docs/credentials.md) lists the
 organization's GitHub credentials and the plan to scope them.
 [docs/operator-notes.md](docs/operator-notes.md) is the log of
-cgwalters' instructions.
+cgwalters' instructions. [docs/renovate-canary.md](docs/renovate-canary.md)
+is an offline Renovate dry run over the actions wrapper pins, and what it
+would take for Renovate to move them instead of the release train.
 
 ## Review drafts
 
