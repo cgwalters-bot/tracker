@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cgwalters-forge/actions
-          ref: 8456acc87e7684df5727881ab0f725e560a1f388
+          ref: 81c8446f6bf9ea56d64582764a30bd5cce5741ce
           fetch-depth: 0 # also contains the earlier recorded wrapper
           path: admission-actions
           persist-credentials: false
