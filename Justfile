@@ -1101,12 +1101,12 @@ test-review-caller:
     assert.match(job('review'), /^    needs: review-gate$/m);
     assert.match(job('run'), /^    needs: profile$/m);
     const review = job('review');
-    assert.match(review, /^    uses: cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job.yml@1f423605a61b2144407adf9278b23ae9194dba08$/m);
+    assert.match(review, /^    uses: cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job.yml@8456acc87e7684df5727881ab0f725e560a1f388$/m);
     const withBlock = review.split('    with:\n')[1].split('    #')[0];
     assert.deepEqual(withBlock.trim().split('\n').map(line => line.trim().split(':')[0]), ['kind', 'repo', 'item', 'head', 'pool', 'task']);
     for (const key of ['repo', 'item', 'head', 'pool']) assert.ok(withBlock.includes(`${key}: ${expression(`inputs.${key}`)}`));
     assert.doesNotMatch(review.replace(/^ *#.*$/gm, ''), /secrets:|inherit|SAFE_OUTPUTS_PAT|INFERENCE_API_KEY|AGENT_MODEL|pools\.json|needs\.profile/);
-    assert.match(job('run'), /cgwalters-agentic-job.yml@1f423605a61b2144407adf9278b23ae9194dba08/);
+    assert.match(job('run'), /cgwalters-agentic-job.yml@8456acc87e7684df5727881ab0f725e560a1f388/);
     assert.match(job('run'), /SAFE_OUTPUTS_PAT: \$\{\{ secrets.CGWALTERS_BOT_PAT \}\}/);
     assert.match(dispatch, /      head:\n[^]*?        type: string\n        default: ''/);
     const gateJob = job('review-gate');
@@ -1239,7 +1239,7 @@ test-review-caller:
 test-review-wrapper actions:
     #!/usr/bin/env bash
     set -euo pipefail; cd -- "$1"
-    [[ $(git rev-parse HEAD) == 1f423605a61b2144407adf9278b23ae9194dba08 ]] || { echo 'expected the actions checkout at the review pin (1f42360)' >&2; exit 1; }
+    [[ $(git rev-parse HEAD) == 8456acc87e7684df5727881ab0f725e560a1f388 ]] || { echo 'expected the actions checkout at the review pin (8456acc)' >&2; exit 1; }
     target=$(mktemp -d); trap 'rm -rf -- "$target"' EXIT
     node --test .github/workflows/cgwalters-agentic-job.test.mjs
     cargo test --locked --manifest-path lint/Cargo.toml --target-dir "$target" --test review_wrapper

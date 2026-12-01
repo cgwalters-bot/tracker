@@ -1557,7 +1557,7 @@ fn dispatch_forwards_optional_issue_repository_without_redirecting_work() {
     // Keep this dispatch-only pin separate from the review release train's
     // literal wrapper references, which it scans and rewrites in this file.
     let wrapper = "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml";
-    assert!(has_line(run, &format!("    uses: {wrapper}@1f423605a61b2144407adf9278b23ae9194dba08")));
+    assert!(has_line(run, &format!("    uses: {wrapper}@8456acc87e7684df5727881ab0f725e560a1f388")));
     for line in [
         "      repo: ${{ inputs.repo }}",
         "      item: ${{ inputs.item }}",
@@ -3534,7 +3534,7 @@ fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_an
             let dispatch_wrapper = file == "dispatch.yml"
                 && uses.split_once('@')
                     .is_some_and(|(path, pin)| path == "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml"
-                         && pin == "1f423605a61b2144407adf9278b23ae9194dba08");
+                         && pin == "8456acc87e7684df5727881ab0f725e560a1f388");
             // These callers compose the harness directly: policy/check/apply and the
             // actions must run at one immutable source revision. Its workflow
             // test checks that all six pins agree.
@@ -3565,7 +3565,7 @@ fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_an
 // fixture and move both the commit and the version on the same line.
 #[test]
 fn review_wrapper_uses_the_release_pin() {
-    let pin = "cgwalters-forge/actions/.github/workflows/cgwalters-review.yml@f2a95cf1fdff6b147c6ace786c9596f8cb8d13b0 # main, agentic-job v0.6.18 (actions#67)";
+    let pin = "cgwalters-forge/actions/.github/workflows/cgwalters-review.yml@8456acc87e7684df5727881ab0f725e560a1f388 # main, agentic-job v0.6.20 (actions#67)";
     let workflow = read("../workflows/review.yml");
     let pinned = workflow.lines().any(|line| {
         let trimmed = line.trim_start();
