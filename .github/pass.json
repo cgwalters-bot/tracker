@@ -1,5 +1,5 @@
 {
-  "pace": {"overrides": [{"pool": "openai", "mode": "speed", "factor": 5, "until": "2026-11-25T12:00:00Z", "reason": "operator: openai burst before a banked reset"}]},
+  "pace": {"overrides": [{"pool": "openai", "mode": "speed", "factor": 5, "until": "2026-12-01T22:45:00Z", "reason": "operator: use the openai pool before the banked full reset expires"}]},
   "operator": "cgwalters",
   "bot": "cgwalters-bot",
   "dispatchRepo": "cgwalters-forge/tracker",
