@@ -493,7 +493,7 @@ diff, as in agentic-job [#4302](https://github.com/cgwalters-forge/agentic-job/p
 [#4399](https://github.com/cgwalters-forge/agentic-job/pull/4399) and
 [#4506](https://github.com/cgwalters-forge/agentic-job/pull/4506), without a new head.
 They remain off in `fix.toml` and `midstream-fix.toml`. The [pinned wrapper's
-fix list](https://github.com/cgwalters-forge/actions/blob/1f423605a61b2144407adf9278b23ae9194dba08/.github/workflows/cgwalters-agentic-job.yml#L632)
+fix list](https://github.com/cgwalters-forge/actions/blob/8456acc87e7684df5727881ab0f725e560a1f388/.github/workflows/cgwalters-agentic-job.yml#L646)
 does not request `update_pull_request`. Adding the generic output to the list
 and bounds would let a misdirected run edit a sibling or human-authored PR:
 [check](https://github.com/cgwalters-forge/agentic-job/blob/2b937aaac81da06d8bff5f317e58df6ad7063e1e/crates/safe-outputs/src/check/mod.rs#L492-L513)
@@ -880,7 +880,7 @@ review/non-review jobs mutually exclusively. Non-review profile, ordinary
 enter those jobs.
 
 The separate literal ordinary-wrapper call pins
-[actions at `1f42360`](https://github.com/cgwalters-forge/actions/blob/1f423605a61b2144407adf9278b23ae9194dba08/.github/workflows/cgwalters-agentic-job.yml).
+[actions at `8456acc`](https://github.com/cgwalters-forge/actions/blob/8456acc87e7684df5727881ab0f725e560a1f388/.github/workflows/cgwalters-agentic-job.yml).
 It receives only kind/repo/item/head/pool and a fixed task hint, no apply PAT or
 provider key. The wrapper owns trusted `REVIEW_POOLS` resolution (explicit
 agent/model and optional base-owned config, no ordinary fallback), fixed
@@ -895,9 +895,9 @@ layer, not in a second tracker pool resolver.
 exclusive jobs, malformed/missing head, expected-head forwarding, exact title,
 and unchanged non-review/legacy contracts. It does **not** prove stale-head
 rejection or checked submission. Immutable wrapper boundary tests are
-[cgwalters-agentic-job.test.mjs](https://github.com/cgwalters-forge/actions/blob/1f423605a61b2144407adf9278b23ae9194dba08/.github/workflows/cgwalters-agentic-job.test.mjs)
+[cgwalters-agentic-job.test.mjs](https://github.com/cgwalters-forge/actions/blob/8456acc87e7684df5727881ab0f725e560a1f388/.github/workflows/cgwalters-agentic-job.test.mjs)
 (including missing/unknown pool, head/admission and pre-submit checks) and
-[review_wrapper.rs](https://github.com/cgwalters-forge/actions/blob/1f423605a61b2144407adf9278b23ae9194dba08/lint/tests/review_wrapper.rs)
+[review_wrapper.rs](https://github.com/cgwalters-forge/actions/blob/8456acc87e7684df5727881ab0f725e560a1f388/lint/tests/review_wrapper.rs)
 (credential, immutable dependency and checked-publication boundaries).
 `just test-review-wrapper PATH` runs both suites from a read-only checkout at
 that exact SHA. It needs Node and Cargo, and Cargo may fetch locked dependencies
@@ -1001,7 +1001,7 @@ including actions and agentic-job: defining a legacy review wrapper locally
 is no longer an exemption from installing the ordinary caller. `review_pin`
 is replaced by `review_workflow = dispatch.yml` and the full `review_call`
 at the same immutable actions revision as tracker's `dispatch.yml` review
-job, `1f423605a61b2144407adf9278b23ae9194dba08`.
+job, `8456acc87e7684df5727881ab0f725e560a1f388`.
 
 The concrete threat is a moving review wrapper changing the workflow gate
 without a reviewed pin update. `just forge-sync` reads the selected workflow

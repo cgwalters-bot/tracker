@@ -39,7 +39,7 @@ jobs:
       github.event_name == 'pull_request_target' ||
       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/review'))
     # Base-owned policy; the head is fetched only as data inside the sandbox.
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-review.yml@f2a95cf1fdff6b147c6ace786c9596f8cb8d13b0 # main, agentic-job v0.6.18 (actions#67)
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-review.yml@8456acc87e7684df5727881ab0f725e560a1f388 # main, agentic-job v0.6.20 (actions#67)
     # The union of the wrapper's job grants: statuses for its compatibility
     # status, id-token for the tailnet join. No SAFE_OUTPUTS_PAT: the
     # wrapper gives it only to apply, the comment fallback; real reviews

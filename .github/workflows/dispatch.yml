@@ -237,7 +237,7 @@ jobs:
     needs: review-gate
     if: ${{ inputs.kind == 'review' }}
     # Immutable wrapper, not a release tag.
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@1f423605a61b2144407adf9278b23ae9194dba08
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@8456acc87e7684df5727881ab0f725e560a1f388
     permissions:
       contents: read
       issues: write
@@ -499,7 +499,7 @@ jobs:
     if: ${{ inputs.kind != 'review' }}
     # actions#324 adds the fix comment opt-in. The
     # release train does not move this commit pin (agent-board#1087).
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@1f423605a61b2144407adf9278b23ae9194dba08
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@8456acc87e7684df5727881ab0f725e560a1f388
     # The most any job of the wrapper has: its agent job takes the reads and
     # the identity token, its policy and apply calls the comment writes.
     permissions:
