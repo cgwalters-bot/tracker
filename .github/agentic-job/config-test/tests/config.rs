@@ -3535,10 +3535,15 @@ fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_an
             // Compared in parts: this file is one the release train moves the
             // review pin in (.github/release-train/config.json), and it
             // stalls on a second, unversioned `actions/...yml@<commit>`.
-            let dispatch_wrapper = file == "dispatch.yml"
-                && uses.split_once('@')
-                    .is_some_and(|(path, pin)| path == "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml"
-                         && pin == "81c8446f6bf9ea56d64582764a30bd5cce5741ce");
+            // session.yml holds tracker's secrets in a long-lived listener, so
+            // it pins the wrapper commit that added listening sessions.
+            let dispatch_wrapper = uses.split_once('@')
+                .is_some_and(|(path, pin)| path == "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml"
+                     && matches!(
+                         (file.as_str(), pin),
+                         ("dispatch.yml", "81c8446f6bf9ea56d64582764a30bd5cce5741ce")
+                             | ("session.yml", "e8247c23a19a3ff91e64c2e4a7baba77cb5a72ad")
+                     ));
             // These callers compose the harness directly: policy/check/apply and the
             // actions must run at one immutable source revision. Its workflow
             // test checks that all six pins agree.
