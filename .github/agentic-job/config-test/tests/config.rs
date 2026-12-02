@@ -2426,7 +2426,7 @@ fn dispatch_and_fix_open_complete_work_ready() {
     assert!(has_line(&outputs("dispatch.toml"), "create_pull_request = { max = 1, ready_when_complete = true }"));
     assert!(has_line(
         &outputs("fix.toml"),
-        r#"push_to_pull_request_branch = { max = 1, branches = ["dispatch/**", "bot/**", "release-train/**"], replacement_max_commits = 5, own_author = "cgwalters-bot", ready_when_complete = true }"#
+        r#"push_to_pull_request_branch = { max = 1, branches = ["dispatch/**", "bot/**", "release-train/**"], replacement_max_commits = 50, own_author = "cgwalters-bot", ready_when_complete = true }"#
     ));
 }
 

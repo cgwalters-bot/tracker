@@ -10,7 +10,7 @@ max_patch_bytes = 1048576
 max_patch_files = 50
 
 [github.outputs]
-push_to_pull_request_branch = { max = 1, branches = ["dispatch/**", "bot/**", "release-train/**"], replacement_max_commits = 5, ready_when_complete = true }
+push_to_pull_request_branch = { max = 1, branches = ["dispatch/**", "bot/**", "release-train/**"], replacement_max_commits = 50, ready_when_complete = true }
 add_comment = { max = 1 }
 noop = { max = 1 }
 missing_tool = { max = 1 }
