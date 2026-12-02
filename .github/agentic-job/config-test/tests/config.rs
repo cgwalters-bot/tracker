@@ -3327,12 +3327,16 @@ fn verification_profiles_defer_reproduced_main_failures_to_ci() {
             .unwrap_or_else(|| panic!("{kind}: missing baseline rule"));
         for clause in [
             "same local check failure reproduces on unchanged main in the same environment",
-            "name it in the commit message",
+            "name it, with the command and its exit status, in the pull request description's verification section",
+            "never in the title or commit subject",
             "do not let it alone block a push or hand-back",
             "let GitHub CI judge",
         ] {
             assert!(rule.contains(clause), "{kind}: {clause}");
         }
+        let implement = profile("implement");
+        let copy = implement.lines().find(|line| line.contains("unchanged main"));
+        assert_eq!(Some(rule), copy, "{kind}: copies differ");
     }
 }
 
