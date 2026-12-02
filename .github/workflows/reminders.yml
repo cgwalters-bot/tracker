@@ -1,6 +1,7 @@
 # Operator reminders from .github/reminders.json. Each hour, a reminder whose
 # time has passed within the last three hours becomes one issue mentioning
-# the operator, once (by title), so GitHub notifies them. Add a reminder by
+# the operator, once (exact title among this workflow's own issues), so GitHub
+# notifies them. Runs fire at :17, so set "at" about an hour before the deadline. Add a reminder by
 # editing the JSON; past entries can be deleted.
 name: reminders
 
@@ -10,6 +11,9 @@ on:
   workflow_dispatch:
 
 permissions: {}
+
+concurrency:
+  group: reminders
 
 jobs:
   remind:
@@ -28,11 +32,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           now=$(date -u +%s)
+          sent=$(gh issue list --state all --author app/github-actions --limit 500 --json title --jq '.[].title')
           jq -c '.[]' .github/reminders.json | while read -r r; do
             at=$(date -ud "$(jq -r .at <<<"$r")" +%s)
             if [ "$at" -gt "$now" ] || [ "$at" -le $((now - 10800)) ]; then continue; fi
             title="Reminder: $(jq -r .title <<<"$r")"
-            if [ "$(gh issue list --state all --search "\"$title\" in:title" --json number --jq length)" != 0 ]; then continue; fi
+            if grep -qxF -- "$title" <<<"$sent"; then continue; fi
             gh issue create --title "$title" --body "@cgwalters $(jq -r .text <<<"$r")"
           done
