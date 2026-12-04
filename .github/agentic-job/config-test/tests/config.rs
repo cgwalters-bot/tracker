@@ -688,7 +688,7 @@ const parsed = spawnSync('python3', ['-c', 'import json,tomllib; print(json.dump
 assert.equal(parsed.status, 0, parsed.stderr);
 assert.deepEqual(JSON.parse(parsed.stdout), { hosts: ['github.com'],
   repos: ['cgwalters-forge/agentic-job', 'cgwalters-forge/agent-board'], bases: ['main'],
-  max_outputs: 1, max_patch_bytes: 65536, max_patch_files: 2,
+  max_outputs: 1, max_patch_bytes: 10485760, max_patch_files: 2,
   github: { outputs: { create_pull_request: { max: 1 }, noop: { max: 1 },
     missing_tool: { max: 1 }, missing_data: { max: 1 } } } });
 for (const text of ['one draft pull request', 'one commit', 'full commit SHA', 'immutable upstream source',
@@ -753,7 +753,7 @@ try {
       ['comparison page', ['docs/background-ghaw.md'], undefined, true],
       ['page and index', ['docs/background-ghaw.md', 'docs/index.md'], undefined, true],
       ['too many files', ['docs/a.md', 'docs/b.md', 'docs/c.md'], undefined, false],
-      ['too many bytes', ['docs/background-ghaw.md'], 'x'.repeat(65536), false],
+      ['too many bytes', ['docs/background-ghaw.md'], 'x'.repeat(10485760), false],
       ['protected workflow', ['.github/workflows/weekly.yml'], undefined, false],
     ]) {
       fs.writeFileSync(path.join(outputs, `aw-${branch}.patch`), patch(files, content));
@@ -1934,7 +1934,7 @@ fn general_bounds_keep_the_byte_limit_and_a_high_file_ceiling() {
         assert_eq!(bounds["max_patch_files"].as_integer(), Some(10_000), "{file}");
         assert_eq!(
             bounds["max_patch_bytes"].as_integer(),
-            Some(1_048_576),
+            Some(10_485_760),
             "{file}"
         );
     }
@@ -1961,7 +1961,7 @@ repo = "cgwalters-forge/misctool"
 base = "main"
 branch_prefix = "misctool/"
 max = 1
-max_patch_bytes = 65536
+max_patch_bytes = 10485760
 max_patch_files = 10
 "#).unwrap().into());
     assert_eq!(actual["max_outputs"].as_integer(), Some(3), "two PRs plus one ancillary request fit the wrapper's fixed ceiling");
@@ -2018,7 +2018,7 @@ fn agentic_job_secondary_policy_admission() {
         assert_eq!(policy.get("secondary_pull_request").is_some_and(|s| !s.is_null()), has_secondary, "{file} {kind}: {policy}");
         if has_secondary {
             assert_eq!(policy["secondary_pull_request"]["repo"], "cgwalters-forge/misctool");
-            assert_eq!(policy["secondary_pull_request"]["max_patch_bytes"], 65536);
+            assert_eq!(policy["secondary_pull_request"]["max_patch_bytes"], 10485760);
             assert_eq!(policy["secondary_pull_request"]["max_patch_files"], 10);
             assert_ne!(policy["safe_outputs"]["create_pull_request"]["ready_when_complete"], true);
             assert_eq!(policy["safe_outputs"]["create_pull_request"]["max"], 1);
@@ -2065,7 +2065,7 @@ fn check_secondary_batch(policy: &Value) {
         many_files.push_str(&next[next.find("diff --git").unwrap()..]);
     }
     // A well-formed patch whose only fault is its size.
-    let oversized = patch("src/tool.rs").replace("+test\n", &format!("+{}\n", "x".repeat(65536)));
+    let oversized = patch("src/tool.rs").replace("+test\n", &format!("+{}\n", "x".repeat(10_485_760)));
     let mut foreign = secondary.clone();
     foreign["repo"] = json!("cgwalters-forge/bootc");
     let mut other_run = secondary.clone();
@@ -2082,7 +2082,7 @@ fn check_secondary_batch(policy: &Value) {
         ("two secondary", vec![primary.clone(), secondary.clone(), secondary.clone()], patch("src/tool.rs"), Some("Too many items of type 'create_pull_request'")),
         ("secondary protected", vec![primary.clone(), secondary.clone()], patch("AGENTS.md"), Some("protected files: AGENTS.md")),
         ("secondary workflows", vec![primary.clone(), secondary.clone()], patch(".github/workflows/test.yml"), Some("\".github/workflows/test.yml\": protected path")),
-        ("secondary bytes", vec![primary.clone(), secondary.clone()], oversized, Some("bytes, over 65536")),
+        ("secondary bytes", vec![primary.clone(), secondary.clone()], oversized, Some("bytes, over 10485760")),
         ("secondary files", vec![primary, secondary], many_files, Some("touches 11 files, over 10")),
     ] {
         std::fs::write(out.join("aw-cgwalters-forge-misctool-misctool-agent-run-7.patch"), secondary_patch).unwrap();

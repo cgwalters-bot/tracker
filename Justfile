@@ -130,7 +130,7 @@ test-retro:
     assert.equal(parsed.status, 0, parsed.stderr);
     const bounds = JSON.parse(parsed.stdout);
     assert.deepEqual(bounds, { hosts: ['github.com'], repos: ['cgwalters-forge/tracker'],
-      bases: ['main'], max_outputs: 3, max_patch_bytes: 1048576, max_patch_files: 50, github: { outputs: { create_issue: { max: 3 },
+      bases: ['main'], max_outputs: 3, max_patch_bytes: 10485760, max_patch_files: 50, github: { outputs: { create_issue: { max: 3 },
         add_comment: { max: 3 }, noop: { max: 1 }, missing_tool: { max: 1 }, missing_data: { max: 1 } } } });
     for (const phrase of ['Profile: research', '24 hours', 'seven days', 'checkpoint.complete true',
       'dispatch.yml', 'bootc-dev/cgwalters-devspace-sandbox', 'poll.yml', 'review bot',

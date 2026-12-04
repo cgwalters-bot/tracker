@@ -22,7 +22,7 @@ repos = [{ org = "cgwalters-forge", forks = false }, "cgwalters-forge-stage/boar
 # Stacked implement runs may target a dispatch branch, not arbitrary release branches.
 bases = ["main", "dispatch/**"]
 max_outputs = 3
-max_patch_bytes = 1048576
+max_patch_bytes = 10485760
 # Remove this and the other general max_patch_files keys when the callers pin
 # an agentic-job release whose policy accepts their absence (main already does).
 max_patch_files = 10000
