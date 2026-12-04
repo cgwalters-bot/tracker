@@ -1657,6 +1657,64 @@ fn agentic_job_policy_checks_dispatch_bases_and_issue_repositories() {
     }
 }
 
+// A staged implement issue in tracker for an issues-off midstream fork such as
+// the examples (tracker#33, tracker#2047). Bounds selection ignores the issue
+// source, so such a run gets midstream.toml. To stay offline, without the
+// live metadata its org rule needs, this replays it with that rule replaced
+// by the exact fork it admits live; any change to the rule fails the
+// `has_line` below. The pinned checker admits an item repo by the same
+// `repos` match as the target, so tracker, a non-fork, stays refused as an
+// issue source until agentic-job admits one apart from the checkout and pull
+// request target. Flip that case, and the live one below, when it does.
+#[test]
+fn midstream_bounds_refuse_tracker_as_the_examples_issue_source() {
+    const EXAMPLES: &str = "cgwalters-forge/rhel-bootc-examples";
+    const TRACKER: &str = "cgwalters-forge/tracker";
+    if !agentic_job_installed() {
+        return;
+    }
+    let rule = r#"repos = [{ org = "cgwalters-forge", forks = true, topics = ["bot-midstream"], properties = { origin = "fork" } }]"#;
+    let shipped = read("midstream.toml");
+    assert!(has_line(&shipped, rule), "the fixture replaces midstream.toml's one repository rule");
+    let bounds = temp_path("midstream.toml");
+    std::fs::write(&bounds, replace_line(&shipped, rule, Some(&format!(r#"repos = ["{EXAMPLES}"]"#)))).unwrap();
+    let bounds = bounds.to_string_lossy().into_owned();
+    let compile = |repo: &str, source: &str| {
+        let clone_url = format!("https://github.com/{repo}");
+        let mut args = vec![
+            "policy", "--allow", &bounds, "--repo", repo, "--clone-url", &clone_url, "--base", "main",
+            "--kind", "branch", "--outputs", "create_pull_request,noop,missing_tool,missing_data",
+            "--max-outputs", "3", "--output-repo", repo,
+        ];
+        if !source.is_empty() {
+            args.extend(["--item-repo", source]);
+        }
+        agentic_job(&args)
+    };
+    for source in ["", EXAMPLES] {
+        let result = compile(EXAMPLES, source);
+        assert!(result.status.success(), "{source:?}: {}", String::from_utf8_lossy(&result.stderr));
+        let policy: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(policy["repo"], EXAMPLES);
+        let pull = &policy["safe_outputs"]["create_pull_request"];
+        assert_eq!(pull["draft"], true, "{source:?}");
+        assert_ne!(pull["ready_when_complete"], true, "{source:?}");
+    }
+    for (repo, source, reason) in [
+        (EXAMPLES, TRACKER, format!("item repo {TRACKER:?} is not within the bounds")),
+        (EXAMPLES, "other/tracker", r#"item repo "other/tracker" is not within the bounds"#.into()),
+        (EXAMPLES, "cgwalters-forge/agent-board", r#"item repo "cgwalters-forge/agent-board" is not within the bounds"#.into()),
+        (TRACKER, "", format!("repo {TRACKER:?} is not within the bounds")),
+        ("other/rhel-bootc-examples", TRACKER, r#"repo "other/rhel-bootc-examples" is not within the bounds"#.into()),
+    ] {
+        let result = compile(repo, source);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{repo} {source:?}");
+        assert!(result.stdout.is_empty(), "refusal releases no policy");
+        assert!(stderr.contains(&reason), "{repo} {source:?}: {stderr}");
+    }
+}
+
 #[test]
 fn acp_experiment_is_hosted_and_a_child_agent_and_hosted_has_none() {
     let hosted = read("hosted.toml");
@@ -2342,6 +2400,15 @@ fn agentic_job_policy_limits_midstream_workflow_edits_to_the_admitted_fork() {
         assert_ne!(bound["ready_when_complete"], true, "{repo} {file}");
         check_midstream_paths(&policy, &repo, kind, &head, exempt, false);
     }
+    // The live counterpart of midstream_bounds_refuse_tracker_as_the_examples_issue_source.
+    let file_path = path_of("midstream.toml");
+    let refused = agentic_job(&["policy", "--allow", &file_path, "--repo", "cgwalters-forge/rhel-bootc-examples",
+        "--clone-url", "https://github.com/cgwalters-forge/rhel-bootc-examples", "--kind", "branch",
+        "--outputs", "create_pull_request", "--max-outputs", "3", "--base", "main",
+        "--item-repo", "cgwalters-forge/tracker"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    assert!(stderr.contains(r#"item repo "cgwalters-forge/tracker" is not within the bounds"#), "{stderr}");
 }
 
 /// Exercise the existing collector and independent patch checker, not a local
