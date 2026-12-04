@@ -752,39 +752,54 @@ jobs:
                 (any(test("canceled by|higher priority")) | not)')
             [[ $ended == true ]] || { echo "the $name job was cancelled, not ended by GitHub; not recovering"; exit 0; }
           fi
-          started=$(timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          current=$(timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '{id, created_at, run_started_at}')
+          started=$(jq -er --argjson id "$GITHUB_RUN_ID" 'select(.id == $id) | .run_started_at // ""' <<< "$current")
           [[ -n $started && $started != null ]] || { echo '::error::missing run start time' >&2; exit 1; }
           started_epoch=$(date -d "$started" +%s)
           delay=$(( started_epoch + PASS_INTERVAL_MINUTES * 60 - $(date +%s) ))
           if (( delay > PASS_INTERVAL_MINUTES * 60 )); then delay=$(( PASS_INTERVAL_MINUTES * 60 )); fi
           if (( delay > 0 )); then sleep "$delay"; fi
           # Threat: a recovered old run can fork an already-owned chain. Match
-          # pinned pass next's branch, event/title, active statuses, creation-time
-          # and ID ordering, and fail if this run is outside its 200-run bound.
+          # pinned pass next's branch, event/title, active statuses, and ordering.
+          # Exclude older history so it can't exhaust the two-page budget.
+          # Include the current second because IDs break creation-time ties.
+          # Only Link tells us whether the bounded listing is complete.
+          created_at=$(jq -er '.created_at | select(fromdateiso8601 | type == "number")' <<< "$current")
           runs=''
           for page in 1 2; do
+            response=$(timeout 30s gh api --include --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/poll-apply.yml/runs" \
+              -f branch="$DEFAULT_BRANCH" -f exclude_pull_requests=true -f "created=>=$created_at" -f per_page=100 -f page="$page")
+            more=false
             # Full run pages can exceed Linux's per-argument limit. Read one
             # response on stdin and retain only the fields the check uses.
-            listed=$(timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/poll-apply.yml/runs" \
-              -f branch="$DEFAULT_BRANCH" -f exclude_pull_requests=true -f per_page=100 -f page="$page" |
-              jq -ces 'if length == 1 and (.[0].workflow_runs | type) == "array"
-                then .[0].workflow_runs | map({id, head_branch, status, event, created_at, display_title})
-                else error("expected one response with a workflow_runs array") end')
+            {
+              while IFS= read -r header && [[ -n ${header%$'\r'} ]]; do
+                if [[ ${header,,} == link:*'rel="next"'* ]]; then more=true; fi
+              done
+              listed=$(jq -ces 'if length == 1 and (.[0].workflow_runs | type) == "array" and
+                  (.[0].total_count | type == "number" and . >= 0 and floor == .)
+                then .[0] | {total_count, workflow_runs: [.workflow_runs[] | {id, head_branch, status, event, created_at, display_title}]}
+                else error("invalid workflow run listing") end')
+            } <<< "$response"
             runs+="$listed"$'\n'
-            if jq -e --argjson id "$GITHUB_RUN_ID" 'any(.[]; .id == $id)' <<< "$listed" >/dev/null; then break; fi
-            if (( $(jq 'length' <<< "$listed") < 100 )); then break; fi
+            if [[ $more == false ]]; then break; fi
           done
-          newer=$(jq -rs --argjson id "$GITHUB_RUN_ID" --arg branch "$DEFAULT_BRANCH" '
+          newer=$(jq -rs --argjson me "$current" --arg branch "$DEFAULT_BRANCH" --argjson more "$more" '
             def created: .created_at | fromdateiso8601;
-            add |
+            ($me | [created, .id]) as $key |
+            def newer: .id != $me.id and [created, .id] > $key;
+            [.[].total_count] as $counts | [.[].workflow_runs[]] |
             map(if (.id | type) == "number" and
               all(.head_branch, .status, .event, .created_at; type == "string") and
               (.event != "workflow_dispatch" or (.display_title | type) == "string")
               then (created as $at | .) else error("invalid workflow run") end) |
-            (map(select(.id == $id))[0] // error("current run absent from bounded listing")) as $me |
-            first(.[] | select(.id != $id and .head_branch == $branch and
+            first(.[] | select(.head_branch == $branch and
               (.status == "queued" or .status == "waiting" or .status == "pending" or .status == "requested" or .status == "in_progress") and
               (.event == "schedule" or (.event == "workflow_dispatch" and .display_title == "pass (apply)")) and
-              ([created, .id] > [($me | created), $id])) | .id) // empty' <<< "$runs")
+              newer) | .id) //
+            if $more then error("ownership ambiguous: more runs beyond the two-page bound")
+            # Offset pages can shift while we read them. Refuse inconsistent coverage.
+            elif ($counts | unique | length) != 1 or length != $counts[0] or length != (unique_by(.id) | length)
+            then error("ownership ambiguous: incomplete or changing run listing") else empty end' <<< "$runs")
           if [[ -n $newer ]]; then echo "run $newer continues the chain; not starting another"; exit 0; fi
           timeout 30s gh workflow run poll-apply.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f "previous_run_id=$GITHUB_RUN_ID"

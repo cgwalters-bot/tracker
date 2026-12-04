@@ -1256,16 +1256,11 @@ test-poll-bounds:
     assert.deepEqual([...command.matchAll(/--fix-bounds (\S+)/g)].map(m => m[1]), fixBounds.map(f => `.github/${f}`));
     console.log('ok poll passes both fix bounds files to agent-board pass');
 
-# poll's `next` step with a stub agent-board that prints its arguments: wakes
-# only under their variables' gates, and every flag in the pinned CLI's help
-# (AGENT_BOARD, which reads no token). Recovery makes one dispatch attempt with
-# runner tools; fixtures are not live proof of GitHub's job behavior.
 test-poll-next:
     #!/usr/bin/env node
     const assert = require('node:assert/strict');
     const { execFileSync } = require('node:child_process');
-    const fs = require('node:fs');
-    const path = require('node:path');
+    const fs = require('node:fs'), path = require('node:path');
     const poll = fs.readFileSync('.github/workflows/poll.yml', 'utf8');
     const interval = /^ {2}PASS_INTERVAL_MINUTES: (45)$/m.exec(poll)?.[1], step = /^ {6}- name: Start the next pass .*\n((?: {8}.*\n)+)/m.exec(poll)?.[1];
     assert.ok(interval && step && poll.includes('group: \u0024{' + "{ inputs.chain && 'pass' || 'pass-preview' }}"), 'the 45-minute interval, the next pass step, and non-chain runs kept out of the chain pass group');
@@ -1334,23 +1329,25 @@ test-poll-next:
     if (args[0] === 'api') {
       const kind = args.find(arg => arg.startsWith('repos/')).match(/\\/(jobs|annotations|runs)$/)?.[1] ?? 'start';
       if (process.env.API_FAIL === kind) { console.error('fixture API failure'); process.exit(1); }
-      const fixed = { runs: process.env[args.includes('page=2') ? 'PAGE2' : 'RUNS']?.replaceAll('fixture-commit-message', 'x'.repeat(4096)), start: process.env.START || '2026-11-02T17:51:00Z' }[kind];
-      process.stdout.write(fixed ?? require('node:child_process').execFileSync('jq', ['-r', args[args.indexOf('--jq') + 1]], { input: process.env[kind.toUpperCase()] }));
+      const page = args.includes('page=2') ? 'PAGE2' : 'RUNS', selector = args.indexOf('--jq');
+      const raw = kind === 'runs' ? (process.env[page] ?? '').replaceAll('fixture-commit-message', 'x'.repeat(4096)) : process.env[kind.toUpperCase()];
+      if (args.includes('--include')) process.stdout.write('HTTP/2.0 200 OK\\n' + (process.env[page + '_LINK'] || '') + '\\r\\n');
+      process.stdout.write(selector < 0 ? raw : require('node:child_process').execFileSync('jq', ['-r', args[selector + 1]], { input: raw }));
     } else { console.log(args.join(' ')); process.exit(Number(process.env.DISPATCH_EXIT || 0)); }
     `, { mode: 0o755 });
       fs.writeFileSync(path.join(sandbox, 'date'), '#!/bin/bash\nif [[ $1 == -d ]]; then printf "1000\\n"; else printf "%s\\n" "$NOW"; fi\n', { mode: 0o755 });
       fs.writeFileSync(path.join(sandbox, 'sleep'), '#!/bin/bash\nprintf "sleep %s\\n" "$*"\n', { mode: 0o755 });
       const dispatch = 'workflow run poll-apply.yml --repo owner/repo --ref main -f previous_run_id=42';
       const me = { id: 42, created_at: '2026-11-02T17:51:00Z', head_branch: 'main', event: 'workflow_dispatch', display_title: 'pass (apply)', status: 'in_progress' };
-      const rows = runs => JSON.stringify({ workflow_runs: runs });
-      const log = 'Recovery dependencies: pass=<> next=<skipped>';
-      const callsPath = path.join(sandbox, 'calls');
+      const rows = (runs, total_count = runs.length) => JSON.stringify({ total_count, workflow_runs: runs });
+      const log = 'Recovery dependencies: pass=<> next=<skipped>', callsPath = path.join(sandbox, 'calls'), since = `created=>=${me.created_at}`;
       const jobs = (started, next = 'x') => JSON.stringify({ jobs: [{ id: 7, name: 'chain / next', started_at: next }, { id: 9, name: 'chain / pass', started_at: started }] }), next = started => jobs('x', started);
       const recover = (env = {}) => {
         fs.writeFileSync(callsPath, '');
         return require('node:child_process').spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', recovery], {
           env: { PATH: `${sandbox}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '42', DEFAULT_BRANCH: 'main', PASS_RESULT: '',
-            NEXT_RESULT: 'skipped', CALLS: callsPath, NOW: '4000', PASS_INTERVAL_MINUTES: interval, RUNS: rows([me]), JOBS: jobs('2026-11-02T17:51:30Z'), ANNOTATIONS: '[]', ...env }, encoding: 'utf8',
+            NEXT_RESULT: 'skipped', CALLS: callsPath, NOW: '4000', PASS_INTERVAL_MINUTES: interval, RUNS: rows([me]), JOBS: jobs('2026-11-02T17:51:30Z'), ANNOTATIONS: '[]',
+            START: JSON.stringify({ ...me, run_started_at: '2026-11-02T17:51:30Z' }), ...env }, encoding: 'utf8',
         });
       };
       const calls = () => fs.readFileSync(callsPath, 'utf8').trim().split('\n').map(JSON.parse);
@@ -1363,14 +1360,14 @@ test-poll-next:
       };
       for (const [now, delay] of [['3220', '480'], ['3700', null], ['4000', null], ['900', '2700']]) {
         recovered({ NOW: now }, new RegExp(`^${[log, ...(delay ? [`sleep ${delay}`] : []), dispatch].join('\n')}\n$`), 3);
-        assert.deepEqual(calls().at(-1), dispatch.split(' '));
+        assert.deepEqual(calls().at(-1), dispatch.split(' ')); assert.ok(calls()[1].includes(since));
       }
       const failed = recover({ NOW: '4000', DISPATCH_EXIT: '1' });
       assert.equal(failed.status, 1, 'dispatch failure stays visible');
       assert.deepEqual(failed.stdout.trimEnd().split('\n'), [log, dispatch], 'no retry on failure');
       assert.equal(calls().filter(args => args[0] === 'workflow').length, 1);
-      for (const env of [{ API_FAIL: 'start' }, { API_FAIL: 'runs' }, { START: 'null' }, { RUNS: '' }, { RUNS: '{}' }, { RUNS: '{' },
-        { RUNS: rows([]) }, { RUNS: rows([{ ...me, status: null }]) }, { RUNS: rows([{ ...me, created_at: 'invalid' }]) },
+      for (const env of [{ API_FAIL: 'start' }, { API_FAIL: 'runs' }, { START: JSON.stringify({ ...me, run_started_at: null }) }, { RUNS: '' }, { RUNS: '{}' }, { RUNS: '{' },
+        { RUNS: rows([{ ...me, status: null }]) }, { RUNS: rows([{ ...me, created_at: 'invalid' }]) },
         { PASS_RESULT: 'cancelled', API_FAIL: 'jobs' }, { PASS_RESULT: 'cancelled', API_FAIL: 'annotations' }]) {
         const unreadable = recover(env);
         assert.notEqual(unreadable.status, 0, JSON.stringify(env));
@@ -1380,18 +1377,21 @@ test-poll-next:
       }
       const newer = { ...me, id: 43 };
       for (const [status, event] of product(['queued', 'waiting', 'pending', 'requested', 'in_progress'], ['schedule', 'workflow_dispatch'])) {
-        recovered({ RUNS: rows([{ ...newer, status, event }, me]) }, /run 43 continues the chain/, 2);
+        recovered({ RUNS: rows([{ ...newer, status, event }]) }, /run 43 continues the chain/, 2);
       }
       for (const other of [{ ...newer, status: 'completed' }, { ...newer, head_branch: 'other' }, { ...newer, display_title: 'pass' },
         { ...newer, event: 'push' }, { ...me, id: 41 }, { ...newer, created_at: '2026-11-02T17:50:59Z' }]) recovered({ RUNS: rows([other, me]) });
       const full = Array.from({ length: 100 }, (_, i) => ({ ...newer, id: 100 + i, status: 'completed', head_commit: { message: 'fixture-commit-message' } })); // mock expands past 128 KiB
-      for (const [first, stop, count] of [[full[0], undefined, 4], [{ ...full[0], ...newer }, /run 43 continues the chain; not starting another/, 3]])
-        recovered({ RUNS: rows([first, ...full.slice(1)]), PAGE2: rows([me]) }, stop, count);
-      assert.notEqual(recover({ RUNS: rows(full), PAGE2: rows(full) }).status, 0);
-      assert.equal(calls().length, 3, 'bounded at two pages; no blind dispatch');
-      // Wording from GitHub's own annotations; a pass ended by a timeout also gets "The operation was canceled."
-      const timeout = 'The job running on runner GitHub Actions 3 has exceeded the maximum execution time of 40 minutes.';
-      const lost = 'The hosted runner: GitHub Actions 3 lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.';
+      const link = (page, rel) => `<https://api.github.com/repos/owner/repo/actions/workflows/poll-apply.yml/runs?page=${page}>; rel="${rel}"`;
+      const RUNS_LINK = `Link: ${link(2, 'next')}, ${link(3, 'last')}\r\n`, prev = `Link: ${link(1, 'prev')}\r\n`, older = { ...me, id: 41 };
+      recovered({ RUNS: rows(full.slice(0, 1), 2), RUNS_LINK, PAGE2: rows([newer], 2), PAGE2_LINK: prev }, /run 43 continues the chain/, 3);
+      assert.ok(calls()[2].includes(since)); recovered({ RUNS: rows([]) }, undefined, 3);
+      recovered({ RUNS: rows(full, 200), RUNS_LINK, PAGE2: rows(full.map(r => ({ ...r, id: r.id + full.length })), 200), PAGE2_LINK: prev }, undefined, 4);
+      for (const [PAGE2, PAGE2_LINK] of [[rows([older], 102), `Link: ${link(1, 'prev')}, ${link(3, 'next')}\r\n`], [rows([], 100), prev], [rows([older], 102), prev], [rows(full.slice(0, 2), 102), prev]]) {
+        const got = recover({ RUNS: rows(full, 102), RUNS_LINK, PAGE2, PAGE2_LINK });
+        assert.match(got.stderr, /ownership ambiguous/); assert.notEqual(got.status, 0); assert.equal(calls().length, 3, 'bounded at two pages; no blind dispatch'); }
+      const timeout = 'The job running on runner GitHub Actions 3 has exceeded the maximum execution time of 40 minutes.',
+        lost = 'The hosted runner: GitHub Actions 3 lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.';
       const notes = (...messages) => JSON.stringify(messages.map(message => ({ annotation_level: 'failure', message })));
       const ignored = /not ended by GitHub; not recovering/;
       for (const [env, count, stop] of [[{ ANNOTATIONS: notes('Process completed with exit code 1.', timeout) }, 5], [{ ANNOTATIONS: notes(lost) }, 5],
@@ -1409,7 +1409,7 @@ test-poll-next:
     } finally {
       fs.rmSync(sandbox, { recursive: true, force: true });
     }
-    console.log('ok offline fallback guards, dependency fixtures, bounded wait/listing, newer-run ownership and visible API failures; not live GitHub proof');
+    console.log('ok offline fallback guards, bounded wait/listing, newer-run ownership and visible API failures');
 
 # Offline state provenance, public cursor export and encrypted response caching.
 test-pass-state:
