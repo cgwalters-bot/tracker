@@ -15,6 +15,7 @@
 | `APP_PRIVATE_KEY` | Repository secret of tracker | `app-token-check.yml` (in the `github-app` environment) | Mint scoped installation tokens of the org's App (#766, #768) | Any tracker workflow can read the key and mint tokens for every repository the App is installed on. The workflow's comment says it is an environment secret of `github-app`; that environment holds no secrets |
 | octo-sts | Public octo-sts.dev; trust policies in cgwalters-forge/.github (`renovate`, `control-plane`) | poll.yml's `tracker-poll-reads` exchange | Short-lived token for the agent-board branch head and existing tracker pin PR reads only; not `One pass` | Inert: `tracker-poll-reads` has no policy and `POLL_READ_STS_DOMAIN` is unset, so the pin reads still use the PAT |
 | Devspace `SAFE_OUTPUTS_PAT` | Repository secret of devspace, token type unknown | devspace's `agent.yml` explicitly forwards it to the wrapper at `@main` | Apply and wrapper status for devspace runs | The caller can read it outside `agent-apply`, which has no branch policy, and the wrapper code that receives it changes whenever actions' main does |
+| `CGWALTERS_FORGE_STAGE_APP` | Organization secret, visible to tracker only | `stage-token-check.yml` | Mint an hour-long token for every repository of the cgwalters-forge-stage playground org ([stage.md](stage.md)) | The stage org only, which holds nothing durable |
 
 The agent job never receives the PAT. Apply runs only checked outputs, but
 holds the PAT in its git credentials, forks into cgwalters-bot's account

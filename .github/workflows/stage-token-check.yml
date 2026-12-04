@@ -1,0 +1,30 @@
+# Checks that the cgwalters-forge-stage App (variable
+# CGWALTERS_FORGE_STAGE_APP_CLIENT_ID, organization secret CGWALTERS_FORGE_STAGE_APP
+# visible to tracker only) mints a token for every repository of its
+# installation in the cgwalters-forge-stage playground org. See docs/stage.md. Read-only.
+name: stage-token-check
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # Pinned by commit: this step receives the App's private key. Every
+      # repository of the installation is the point: the stage org is a
+      # playground (docs/stage.md). This check only reads.
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0 zizmor: ignore[github-app]
+        with:
+          client-id: ${{ vars.CGWALTERS_FORGE_STAGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CGWALTERS_FORGE_STAGE_APP }}
+          owner: cgwalters-forge-stage # zizmor: ignore[github-app]
+          permission-metadata: read
+      - name: Use the token
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh api installation/repositories --jq '"repositories: \(.total_count)"'
+          gh api rate_limit --jq '"core limit \(.resources.core.limit), remaining \(.resources.core.remaining)"'
