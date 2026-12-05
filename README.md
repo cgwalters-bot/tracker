@@ -1114,6 +1114,14 @@ closes it on recovery. Tailnet join or reporting failures fail the workflow
 rather than falsely reporting broker recovery. There are no ACL or credential changes. The
 pass does not read the issue.
 
+### Lost runners
+
+The manual `runner-loss.yml` reads the Actions API about up to six
+`dispatch.yml` run attempts and keeps a compact report saying whether each
+agent job lost its runner, timed out, failed or left too little evidence.
+[docs/runner-loss.md](docs/runner-loss.md) says how to compare runs and
+what the openai losses of #2056 show so far.
+
 ## Epics
 
 The [3 November 2026 composefs (C) CI inventory](docs/composefs-c-ci-2026-11-03.md)

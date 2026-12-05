@@ -1,0 +1,163 @@
+# Read-only evidence for runs whose agent job lost its hosted runner
+# (#2056). It reads the Actions API about a few dispatch.yml run attempts
+# from a runner of its own, so the observed run is never touched, and keeps
+# an allowlisted report: no logs, annotation text or environment.
+# docs/runner-loss.md says what it shows and how to compare runs.
+name: runner-loss
+run-name: runner-loss ${{ inputs.runs }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Up to 6 dispatch.yml RUN_ID:ATTEMPT pairs, space-separated
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  observe:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      - name: Classify the run attempts
+        env:
+          RUNS: ${{ inputs.runs }}
+          GH_TOKEN: ${{ github.token }}
+        shell: node {0}
+        run: |
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { env } = process;
+          const MAX_RUNS = 6;
+          const TIMEOUT_MS = 15000;
+          // Within the job's 5 minutes: later reads fail fast and leave unknowns.
+          const DEADLINE = Date.now() + 180000;
+          const DISPATCH = '.github/workflows/dispatch.yml';
+          const AGENT_JOBS = ['run / agent / agent', 'review / agent / agent'];
+          const RUN_STEP = 'Run ./.agentic-job-source/run';
+          // The wrapper's handback artifacts, dispatch-<kind>-<suffix>.
+          const HANDBACK = ['agent-run', 'agent-transcript', 'safe-outputs'];
+          // Anchored, as poll.yml's recovery is, so a step cannot print its way into
+          // a class; the runner's name is absent from the lost runs of #2056.
+          const ANNOTATIONS = {
+            'runner-lost': /^The (self-)?hosted runner(: [^\n]+)? lost communication with the server\.( |$)/,
+            timeout: /^The job (running on runner .+ )?has exceeded the maximum execution time of [^ ]+( minutes)?\.?$/ };
+          const headers = { authorization: `Bearer ${env.GH_TOKEN}`, accept: 'application/vnd.github+json' };
+          const base = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}`;
+          const pairs = env.RUNS.trim().split(/\s+/).filter(Boolean);
+          if (pairs.length < 1 || pairs.length > MAX_RUNS || new Set(pairs).size !== pairs.length) {
+            console.log(`::error::give 1 to ${MAX_RUNS} distinct RUN_ID:ATTEMPT pairs`);
+            process.exit(1);
+          }
+          const requests = pairs.map(pair => {
+            const m = /^([1-9][0-9]{0,19}):([1-9])$/.exec(pair);
+            if (!m) {
+              console.log(`::error::not RUN_ID:ATTEMPT with an attempt from 1 to 9: ${JSON.stringify(pair.slice(0, 40))}`);
+              process.exit(1);
+            }
+            return { run: m[1], attempt: Number(m[2]) };
+          });
+
+          const signal = () => AbortSignal.timeout(Math.max(1, Math.min(TIMEOUT_MS, DEADLINE - Date.now())));
+
+          async function api(route) {
+            try {
+              const r = await fetch(`${base}/${route}`, { headers, signal: signal() });
+              return r.ok ? await r.json() : null;
+            } catch {
+              return null;
+            }
+          }
+
+          // A response of another shape counts as unreadable, not as a crash.
+          const list = (body, key) => {
+            const value = key ? body?.[key] : body;
+            return Array.isArray(value) ? value : null;
+          };
+
+          // Follows the redirect with HEAD only: whether the log exists, never its text.
+          async function logs(job) {
+            try {
+              const r = await fetch(`${base}/actions/jobs/${job}/logs`, { headers, redirect: 'manual', signal: signal() });
+              const location = r.status >= 300 && r.status < 400 && r.headers.get('location');
+              const status = location ? (await fetch(location, { method: 'HEAD', signal: signal() })).status : r.status;
+              return status === 200 ? 'available' : [404, 410].includes(status) ? 'missing' : 'unknown';
+            } catch {
+              return 'unknown';
+            }
+          }
+
+          const minutes = (from, to) => from && to ? Math.round((Date.parse(to) - Date.parse(from)) / 6000) / 10 : null;
+          // A step the lost runner never completed counts to the end of its job.
+          const step = (s, end) => s && { name: s.name.slice(0, 120), conclusion: s.conclusion, started_at: s.started_at,
+            completed_at: s.completed_at, minutes: minutes(s.started_at, s.completed_at ?? end) };
+
+          async function observe({ run, attempt }) {
+            const entry = { run, attempt, missing: [] };
+            const meta = await api(`actions/runs/${run}/attempts/${attempt}`);
+            if (!meta) return { ...entry, missing: ['run'], class: 'unknown', reason: 'run attempt not readable' };
+            if (meta.path !== DISPATCH) return { ...entry, class: 'unknown', reason: 'not a dispatch.yml run' };
+            // dispatch.yml's run-name: KIND REPO#ITEM [HEAD] (POOL) [[acp-experiment]].
+            const title = /^([a-z]+) \S+(?: \S+)? \(([a-z]+)\)(?: \[[a-z-]+\])?$/.exec(meta.display_title ?? '');
+            Object.assign(entry, { kind: title?.[1] ?? null, pool: title?.[2] ?? null, created_at: meta.created_at });
+            const jobs = list(await api(`actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`), 'jobs');
+            const job = jobs?.find(j => AGENT_JOBS.includes(j?.name));
+            const artifacts = list(await api(`actions/runs/${run}/artifacts?per_page=100`), 'artifacts');
+            // Artifacts are listed per run, not per attempt.
+            entry.handback = artifacts && Object.fromEntries(HANDBACK.map(suffix =>
+              [suffix, artifacts.some(a => String(a?.name).endsWith(`-${suffix}`) && !a.expired)]));
+            if (!artifacts) entry.missing.push('artifacts');
+            if (!job) {
+              entry.missing.push(jobs ? 'agent job' : 'jobs');
+              return { ...entry, class: 'unknown', reason: `no ${entry.missing.at(-1)}` };
+            }
+            const steps = (list(job, 'steps') ?? []).filter(s => typeof s?.name === 'string');
+            entry.agent_job = { id: job.id, status: job.status, conclusion: job.conclusion, labels: job.labels,
+              runner_group: job.runner_group_name, started_at: job.started_at, completed_at: job.completed_at,
+              minutes: minutes(job.started_at, job.completed_at) };
+            entry.run_step = step(steps.find(s => s.name === RUN_STEP), job.completed_at) ?? null;
+            entry.last_completed_step = step(steps.filter(s => s.completed_at && s.conclusion !== 'skipped').at(-1)) ?? null;
+            entry.logs = await logs(job.id);
+            const notes = list(await api(`check-runs/${job.id}/annotations?per_page=50`));
+            // Only the category of each failure annotation; its text may hold anything a step printed.
+            entry.annotations = notes && notes.filter(a => a?.annotation_level === 'failure').map(a =>
+              Object.keys(ANNOTATIONS).find(k => ANNOTATIONS[k].test(String(a.message))) ?? 'other');
+            if (!notes) entry.missing.push('annotations');
+            const failed = steps.find(s => s.conclusion === 'failure');
+            const [cls, reason] =
+              job.status !== 'completed' ? ['unknown', `agent job ${job.status}`]
+              : job.conclusion === 'success' ? ['success', 'agent job succeeded']
+              : !notes ? ['unknown', 'annotations not readable']
+              : entry.annotations.includes('runner-lost') ? ['runner-lost', 'runner lost annotation']
+              : job.conclusion === 'timed_out' || entry.annotations.includes('timeout') ? ['timeout', 'job time limit']
+              : job.conclusion === 'failure' && failed ? ['failure', `failed step: ${failed.name.slice(0, 120)}`]
+              : ['unknown', `agent job ${job.conclusion} without a failed step or known annotation`];
+            return { ...entry, class: cls, reason };
+          }
+
+          (async () => {
+            const report = { schema: 'runner-loss/v1', repository: env.GITHUB_REPOSITORY, runs: [] };
+            for (const request of requests) report.runs.push(await observe(request));
+            const dir = path.join(env.RUNNER_TEMP, 'runner-loss');
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(path.join(dir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
+            const rows = report.runs.map(r => `| ${r.run}:${r.attempt} | ${r.pool ?? ''} | ${r.class} | ${r.agent_job?.minutes ?? ''}`
+              + ` | ${r.run_step?.minutes ?? ''} | ${r.logs ?? ''} | ${r.handback?.['agent-run'] ?? ''} | ${r.reason} |`);
+            fs.appendFileSync(env.GITHUB_STEP_SUMMARY, ['| run:attempt | pool | class | job min | run step min | log | handback | reason |',
+              '|---|---|---|---|---|---|---|---|', ...rows, ''].join('\n'));
+            for (const r of report.runs) console.log(`${r.run}:${r.attempt} ${r.class}: ${r.reason}`);
+          })().catch(e => {
+            console.log(`::error::${e.message}`);
+            process.exit(1);
+          });
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runner-loss-report
+          path: ${{ runner.temp }}/runner-loss/report.json
+          if-no-files-found: error
+          retention-days: 90
