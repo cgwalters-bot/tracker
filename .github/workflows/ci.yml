@@ -1881,6 +1881,148 @@ jobs:
               } finally { rmSync(dir, { recursive: true, force: true }); }
             });
           })().catch(error => { console.error(error); process.exitCode = 1; });
+      # The runner-loss step itself against a fake Actions API: the observed
+      # loss (run 47391494270), a longer successful control (47429176627) and
+      # missing logs and API data.
+      - name: Test the runner-loss classification
+        shell: node {0}
+        run: |
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const http = require('node:http');
+          const os = require('node:os');
+          const path = require('node:path');
+          const { execFile } = require('node:child_process');
+          const workflow = fs.readFileSync('.github/workflows/runner-loss.yml', 'utf8');
+          const script = /- name: Classify the run attempts[^]*?        run: \|\n((?:          .*\n|\n)+)/.exec(workflow)[1]
+            .replace(/^          /gm, '');
+          const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-loss-'));
+          process.on('exit', () => fs.rmSync(temp, { recursive: true, force: true }));
+          fs.writeFileSync(path.join(temp, 'classify.cjs'), script);
+          // As the API gave it for run 47391494270, and with the runner's name as poll.yml's tests have it.
+          const LOST = 'The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.';
+          const LOST_NAMED = LOST.replace('runner lost', 'runner: GitHub Actions 3 lost');
+          const TIMEOUT = 'The job running on runner GitHub Actions 1 has exceeded the maximum execution time of 120 minutes.';
+          const setup = { name: 'The setup script', status: 'completed', conclusion: 'success', started_at: '2026-12-04T17:56:50Z', completed_at: '2026-12-04T17:56:50Z' };
+          const agent = (id, conclusion, started_at, completed_at, run, extra = [], name = 'run / agent / agent') => ({ id, name, status: 'completed',
+            conclusion, labels: ['ubuntu-26.04'], runner_group_name: 'GitHub Actions', started_at, completed_at,
+            steps: [setup, { name: 'Run ./.agentic-job-source/run', status: run.completed_at ? 'completed' : 'in_progress', ...run }, ...extra] });
+          const handback = ['agent-run', 'agent-transcript', 'safe-outputs'].map(s => ({ name: `dispatch-implement-${s}`, expired: false }));
+          const policy = [{ name: 'dispatch-implement-task', expired: false }];
+          const failure = (...messages) => messages.map(message => ({ annotation_level: 'failure', message }));
+          const window = ['2026-12-04T10:00:00Z', '2026-12-04T10:30:00Z', { conclusion: 'success', started_at: '2026-12-04T10:01:00Z', completed_at: '2026-12-04T10:29:00Z' }];
+          // id: [display title, path, agent job or null for a jobs 404, annotations or null for a 500,
+          // log status, artifacts or null for a 404 or another body for a malformed 200]
+          const runs = {
+            47391494270: ['implement cgwalters-forge/agent-board#1302 (openai)', '.github/workflows/dispatch.yml',
+              agent(1, 'failure', '2026-12-04T17:56:14Z', '2026-12-04T18:43:15Z', { conclusion: null, started_at: '2026-12-04T17:56:50Z', completed_at: null }),
+              failure(LOST), 404, policy],
+            47429176627: ['implement cgwalters-forge/agent-board#1305 (claude)', '.github/workflows/dispatch.yml',
+              agent(2, 'success', '2026-12-04T21:37:23Z', '2026-12-04T22:45:55Z', { conclusion: 'success', started_at: '2026-12-04T21:38:02Z', completed_at: '2026-12-04T22:45:51Z' }),
+              [], 200, [...policy, ...handback]],
+            3: ['fix o/r#3 (openai)', '.github/workflows/dispatch.yml', null, [], 404, null],
+            4: ['fix o/r#4 (openai)', '.github/workflows/dispatch.yml',
+              agent(4, 'failure', '2026-12-04T10:00:00Z', '2026-12-04T10:30:00Z', { conclusion: null, started_at: '2026-12-04T10:01:00Z', completed_at: null }),
+              null, 404, policy],
+            5: ['fix o/r#5 (claude)', '.github/workflows/dispatch.yml',
+              agent(5, 'failure', '2026-12-04T10:00:00Z', '2026-12-04T12:00:00Z', { conclusion: 'cancelled', started_at: '2026-12-04T10:01:00Z', completed_at: '2026-12-04T12:00:00Z' }),
+              failure(TIMEOUT), 200, policy],
+            6: ['fix o/r#6 (claude)', '.github/workflows/dispatch.yml',
+              agent(6, 'failure', '2026-12-04T10:00:00Z', '2026-12-04T10:20:00Z', { conclusion: 'success', started_at: '2026-12-04T10:01:00Z', completed_at: '2026-12-04T10:19:00Z' },
+                [{ name: 'Check the handback', status: 'completed', conclusion: 'failure', started_at: '2026-12-04T10:19:00Z', completed_at: '2026-12-04T10:20:00Z' }]),
+              failure('::error:: printed by a step, maybe sensitive', `Error: ${LOST}`), 200, [...policy, ...handback]],
+            7: ['ci main', '.github/workflows/ci.yml', null, [], 404, []],
+            8: ['review o/r#8 abc123 (openai)', '.github/workflows/dispatch.yml',
+              agent(8, 'failure', ...window.slice(0, 2), { conclusion: null, started_at: '2026-12-04T10:01:00Z', completed_at: null }, [], 'review / agent / agent'),
+              failure(LOST_NAMED), 500, { total_count: 0 }],
+            9: ['implement o/r#9 (claude) [acp-experiment]', '.github/workflows/dispatch.yml', agent(9, 'timed_out', ...window), [], 200, policy],
+            10: ['fix o/r#10 (claude)', '.github/workflows/dispatch.yml',
+              { ...agent(10, null, window[0], null, { conclusion: null, started_at: '2026-12-04T10:01:00Z', completed_at: null }), status: 'in_progress' }, [], 404, policy],
+            11: ['fix o/r#11 (claude)', '.github/workflows/dispatch.yml', agent(11, 'cancelled', ...window), [], 200, policy],
+          };
+          const byJob = Object.fromEntries(Object.values(runs).filter(r => r[2]).map(r => [r[2].id, r]));
+          const server = http.createServer((req, res) => {
+            const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(body === undefined ? '' : JSON.stringify(body)); };
+            assert.equal(req.headers.authorization, req.url.startsWith('/blob/') ? undefined : 'Bearer fixture-token');
+            let m;
+            if ((m = /^\/repos\/o\/tracker\/actions\/runs\/(\d+)\/attempts\/1$/.exec(req.url)) && runs[m[1]])
+              return send(200, { display_title: runs[m[1]][0], path: runs[m[1]][1], created_at: '2026-12-04T00:00:00Z' });
+            if ((m = /^\/repos\/o\/tracker\/actions\/runs\/(\d+)\/attempts\/1\/jobs\?/.exec(req.url)) && runs[m[1]]?.[2])
+              return send(200, { jobs: [{ id: 99, name: 'run / register', steps: [] }, runs[m[1]][2]] });
+            if ((m = /^\/repos\/o\/tracker\/actions\/runs\/(\d+)\/artifacts\?/.exec(req.url)) && runs[m[1]]?.[5])
+              return send(200, Array.isArray(runs[m[1]][5]) ? { artifacts: runs[m[1]][5] } : runs[m[1]][5]);
+            if ((m = /^\/repos\/o\/tracker\/check-runs\/(\d+)\/annotations\?/.exec(req.url)) && byJob[m[1]])
+              return byJob[m[1]][3] ? send(200, byJob[m[1]][3]) : send(500, {});
+            if ((m = /^\/repos\/o\/tracker\/actions\/jobs\/(\d+)\/logs$/.exec(req.url))) {
+              res.writeHead(302, { location: `http://127.0.0.1:${server.address().port}/blob/${m[1]}` });
+              return res.end();
+            }
+            if ((m = /^\/blob\/(\d+)$/.exec(req.url))) {
+              assert.equal(req.method, 'HEAD', 'the log must not be downloaded');
+              return send(byJob[m[1]][4]);
+            }
+            send(404, { message: 'Not Found' });
+          });
+
+          function classify(runsInput) {
+            const summary = path.join(temp, 'summary.md');
+            fs.writeFileSync(summary, '');
+            fs.rmSync(path.join(temp, 'runner-loss'), { recursive: true, force: true });
+            const env = { PATH: process.env.PATH, RUNS: runsInput, GH_TOKEN: 'fixture-token', GITHUB_REPOSITORY: 'o/tracker',
+              GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary };
+            return new Promise(resolve => execFile(process.execPath, [path.join(temp, 'classify.cjs')], { env, timeout: 30000 },
+              (error, stdout) => resolve({ code: error ? error.code : 0, stdout,
+                report: fs.existsSync(path.join(temp, 'runner-loss/report.json'))
+                  ? JSON.parse(fs.readFileSync(path.join(temp, 'runner-loss/report.json'), 'utf8')) : null,
+                summary: fs.readFileSync(summary, 'utf8') })));
+          }
+
+          server.listen(0, '127.0.0.1', async () => {
+            try {
+              for (const bad of ['', 'abc', '1', '1:0', '1:10', '01:1', '1:1 1:1', '1:1 2:1 3:1 4:1 5:1 6:1 7:1', '1:1;x']) {
+                const result = await classify(bad);
+                assert.notEqual(result.code, 0, `refuses ${JSON.stringify(bad)}`);
+                assert.equal(result.report, null);
+              }
+              const result = await classify('47391494270:1 47429176627:1 3:1 4:1 5:1 6:1');
+              assert.equal(result.code, 0, result.stdout);
+              const [lost, control, nojobs, noannotations, timeout, failed] = result.report.runs;
+              assert.equal(result.report.schema, 'runner-loss/v1');
+              assert.deepEqual([lost.class, lost.pool, lost.kind, lost.logs, lost.annotations, lost.missing],
+                ['runner-lost', 'openai', 'implement', 'missing', ['runner-lost'], []]);
+              assert.deepEqual(lost.handback, { 'agent-run': false, 'agent-transcript': false, 'safe-outputs': false });
+              assert.deepEqual([lost.agent_job.minutes, lost.run_step.completed_at, lost.run_step.minutes, lost.last_completed_step.name],
+                [47, null, 46.4, 'The setup script']);
+              assert.deepEqual([control.class, control.pool, control.logs, control.agent_job.minutes, control.run_step.minutes],
+                ['success', 'claude', 'available', 68.5, 67.8]);
+              assert.ok(control.agent_job.minutes > lost.agent_job.minutes, 'the control outlasts the loss');
+              assert.ok(Object.values(control.handback).every(Boolean));
+              assert.deepEqual([nojobs.class, nojobs.missing, nojobs.handback], ['unknown', ['artifacts', 'jobs'], null]);
+              assert.deepEqual([noannotations.class, noannotations.annotations, noannotations.missing, noannotations.logs],
+                ['unknown', null, ['annotations'], 'missing']);
+              assert.equal(timeout.class, 'timeout');
+              assert.deepEqual([failed.class, failed.reason, failed.annotations], ['failure', 'failed step: Check the handback', ['other', 'other']],
+                'a step printing GitHub\'s text is not a lost runner');
+              assert.ok(!JSON.stringify(result.report).includes('sensitive'), 'annotation text is not kept');
+              assert.ok(!JSON.stringify(result.report).includes('fixture-token'));
+              assert.match(result.summary, /\| 47391494270:1 \| openai \| runner-lost \| 47 \| 46\.4 \| missing \| false \|/);
+              const other = await classify('7:1 12:1 8:1 9:1 10:1 11:1');
+              assert.equal(other.code, 0, other.stdout);
+              const [ci, gone, review, timedOut, running, cancelled] = other.report.runs;
+              assert.deepEqual([ci, gone].map(r => [r.class, r.reason]),
+                [['unknown', 'not a dispatch.yml run'], ['unknown', 'run attempt not readable']]);
+              assert.deepEqual([review.class, review.kind, review.pool, review.logs, review.handback, review.missing],
+                ['runner-lost', 'review', 'openai', 'unknown', null, ['artifacts']]);
+              assert.deepEqual([timedOut.class, timedOut.pool], ['timeout', 'claude']);
+              assert.deepEqual([running.class, running.reason], ['unknown', 'agent job in_progress']);
+              assert.deepEqual([cancelled.class, cancelled.reason], ['unknown', 'agent job cancelled without a failed step or known annotation']);
+            } catch (error) {
+              console.error(error);
+              process.exitCode = 1;
+            } finally {
+              server.close();
+            }
+          });
       # Keep new scripts inline: deployment scripts and Justfile may only shrink.
       - name: Test review-corpus resume checksums
         shell: node {0}
