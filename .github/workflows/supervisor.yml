@@ -53,7 +53,7 @@ permissions: {}
 # a cap. Move it only with a review of that revision's `supervise` code.
 # session.yml and broker-probe.yml pin the same commit.
 env:
-  AGENT_BOARD_REV: 705f65116ad0f6a5a8de9da0334786e7feab88b8
+  AGENT_BOARD_REV: d4d73a3d051cdbec8c52a22beee4b9e316044ee4
 # Keep whole runs serialized: trigger considers the previous workflow active
 # through execute, even after its agent job ends, so a job-only group would
 # discard manual prompts in that window. GitHub keeps one pending run per
