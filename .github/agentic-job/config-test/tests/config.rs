@@ -3890,6 +3890,22 @@ fn dispatch_pool_mistral_stays_manual_until_monthly_pacing_is_available() {
 }
 
 #[test]
+fn the_pass_prices_every_tier_one_pool_model() {
+    // agent-board cost leaves a run unpriced when its model has no entry.
+    let pass = json_file("../pass.json");
+    let prices = pass["prices"].as_object().expect("pass.json's prices");
+    let unpriced: Vec<String> = pools()
+        .into_iter()
+        .filter(|(_, pool)| pool["tier"] == 1)
+        .filter_map(|(name, pool)| {
+            let model = pool["model"].as_str().unwrap_or_else(|| panic!("pool {name} has no model"));
+            (!prices.contains_key(model)).then(|| format!("{name}: {model}"))
+        })
+        .collect();
+    assert_eq!(unpriced, Vec::<String>::new(), "tier-1 pool models without a pass.json price");
+}
+
+#[test]
 fn the_pass_starts_work_only_where_dispatch_and_fix_runs_may_act_on_known_pools() {
     let pass = json_file("../pass.json");
     let names = |v: &Value, what: &str| -> Vec<String> {
