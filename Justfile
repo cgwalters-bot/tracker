@@ -1849,7 +1849,7 @@ maintain-shadow-config pass follow:
     jq -e --arg follow "$2" '
       ["reviewWorkflow", "fixPools", "toilFixPool", "conflictFixPool", "mergeAuthors", "rebaseRounds", "mergeQueue",
         "checkReruns", "unstall", "ownerBranches", "ownSpaceOnly", "foldRounds", "reviewPools",
-        "headOwners", "operatorPaths", "staleDays", "actionFirst", "agentRecovery", "fixRounds", "holdMissingData", "redChecks", "stopReasons"] as $copied
+        "headOwners", "operatorPaths", "staleDays", "actionFirst", "agentRecovery", "fixRounds", "holdMissingData", "redChecks", "stopReasons", "landableFirst"] as $copied
       | ["reviewDispatchRepositories", "draftReviewRepositories", "noMerge"] as $scoped
       | (.pr // {}) as $pr
       | ($pr | keys - $copied - $scoped - ["maintainers"]) as $unknown
