@@ -53,7 +53,7 @@ permissions: {}
 # a revision reviewed here, never agent-board's moving branch: move it only
 # with a review of what that revision's `pass` does.
 env:
-  AGENT_BOARD_REV: 9f771a2cd988ed79eb6a9ea889c01ffb24a9c372
+  AGENT_BOARD_REV: 9eda93255dcb8d898118e7ecf026e71fd2116478
   # Minutes from one applying pass's start to the next, for `next` and its
   # recovery alike; a pass makes about 2,000 of the bot's hourly requests.
   # The supervisor's usageStaleMinutes must stay above it, with slack.
