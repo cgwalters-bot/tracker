@@ -3,8 +3,8 @@
 > This text is LLM generated.
 
 This directory holds the inputs for mining the code style and nit checklist
-([#1231](https://github.com/cgwalters-forge/tracker/issues/1231)). It is not the
-checklist yet: no training PR has been labelled here.
+([#1231](https://github.com/cgwalters-forge/tracker/issues/1231)). It holds the
+training labels, not the checklist itself.
 
 - [provenance.json](provenance.json) is the splitter's record of the frozen split
   of [review-corpus-20261120-135903](https://github.com/cgwalters-forge/tracker/releases/tag/review-corpus-20261120-135903):
@@ -13,6 +13,10 @@ checklist yet: no training PR has been labelled here.
 - [holdout.md](holdout.md) lists the held-out PRs, URLs only. Never open their
   feedback while mining or labelling; it is reserved for evaluation (#1232).
 - [taxonomy.md](taxonomy.md) defines the candidate rule tags that labels use.
+- [labels/](labels/) holds `001.md` through `009.md`, one file per training
+  shard. Together they cover all 4,238 training PRs. Each file has one
+  `jsonl labels` fence with PR URLs, tag IDs and example comment URLs, not
+  comment text.
 
 The corpus itself stays outside git. To reproduce the split, download and verify
 the tag and run the splitter as in [Preparing the frozen checklist
@@ -44,7 +48,9 @@ node -e 'eval(require("node:fs").readFileSync("docs/review-checklist/code/README
 - `validate PROVENANCE TRAINING TAXONOMY HOLDOUT SHARD LABELS` checks a label
   file against the taxonomy and [holdout.md](holdout.md). Use the committed
   provenance, taxonomy and holdout files, the original training split, and a
-  shard with its generated filename. Validation checks the holdout digest and
+  shard with its generated filename. For a committed label file, extract the
+  contents of its `jsonl labels` fence to a temporary file outside git and pass
+  that file as `LABELS`. Validation checks the holdout digest and
   regenerates the expected shard digest from the verified training split before
   reading labels. It prints the verified shard digest and tag counts.
 
