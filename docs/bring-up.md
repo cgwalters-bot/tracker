@@ -111,14 +111,15 @@ existing branch in the target repository. Leave it out to start from `main`.
 Other dispatch kinds do not accept the override, and midstream and secondary
 bounds still limit the base to `main`.
 
-This does not enable same-repository PR heads. The wrapper with actions#309
-still uses agentic-job v0.6.16, which rejects the new in-repo setting. Once the
-wrapper pins a release containing [agentic-job#4509](https://github.com/cgwalters-forge/agentic-job/pull/4509),
-set `own-branch-repos = ["cgwalters-forge/*"]` and `in-repo-pull-requests = true`
-under `[github.outputs]` in `.github/agentic-job/dispatch.toml`. Before opting
-in, verify the bot's upstream write access is scoped by a ruleset to
-`dispatch/**` and that the admitted repositories trust their CI to run bot
-branch commits. Repositories with a `.github` exemption still use fork heads.
+Same-repository PR heads are on for agent-board and agentic-job (#2100):
+`dispatch.toml` and `fix.toml` list exactly those two repositories in
+`own-branch-repos`, and `dispatch.toml` sets `in-repo-pull-requests = true`.
+They need agentic-job v0.6.23 or later, which the wrappers pin. Because these
+bounds exempt `.github`, apply opens an in-repo PR only after the repository's
+default branch has `.github/agentic-job/accept-in-repo-pull-requests` naming
+it. Add that file only after checking that the repository's `push` and
+same-repository `pull_request` workflows keep PR code away from secrets, write
+permissions and OIDC. Never use an organization wildcard here.
 
 For a staged implement issue, add `-f issue_repo=cgwalters-forge/tracker`:
 `N` then names the issue there, while `repo` remains the checkout and PR

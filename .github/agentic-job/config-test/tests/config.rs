@@ -2945,7 +2945,7 @@ fn the_midstream_bounds_are_the_others_without_ready_when_complete_and_dispatch_
     let uncommented = |text: &str| drop_lines(text, |l| l.starts_with('#'));
     let head = |name: &str| drop_lines(before_table(&read(name)), |l| l.starts_with('#') || l.starts_with("repos = "));
     let entries = |name: &str| -> String {
-        drop_lines(&outputs(name), |l| l.starts_with('#') || l == "\n" || l.starts_with("own-branch-repos = "))
+        drop_lines(&outputs(name), |l| l.starts_with('#') || l == "\n" || l.starts_with("own-branch-repos = ") || l.starts_with("in-repo-pull-requests = "))
             .split_inclusive('\n')
             .map(|l| {
                 let (line, end) = l.split_at(l.trim_end_matches('\n').len());
@@ -2972,7 +2972,14 @@ fn the_midstream_bounds_are_the_others_without_ready_when_complete_and_dispatch_
         let text = uncommented(&read(midstream));
         assert!(!text.contains("ready_when_complete"), "{midstream}");
         assert!(text.contains("own-branch-repos = [\"cgwalters-forge/*\"]"), "{midstream}");
-        assert!(!read(base).contains("own-branch-repos"), "{base} must not inherit midstream CI trust");
+        // dispatch.toml trusts only our own repositories' in-repo branches (#2100), never an org wildcard.
+        if base == "dispatch.toml" || base == "fix.toml" {
+            let text = uncommented(&read(base));
+            assert!(text.contains("own-branch-repos = [\"cgwalters-forge/agent-board\", \"cgwalters-forge/agentic-job\"]"), "{base}");
+            assert!(!text.contains("own-branch-repos = [\"cgwalters-forge/*\"]"), "{base} must not inherit midstream CI trust");
+        } else {
+            assert!(!read(base).contains("own-branch-repos"), "{base} must not inherit midstream CI trust");
+        }
         let expected_head = head(base).replace("bases = [\"main\", \"dispatch/**\"]", "bases = [\"main\"]");
         assert_eq!((head(midstream), entries(midstream)), (expected_head, entries(base)), "{midstream}");
         // Disjoint, or dispatch.yml's choice would decide which bounds hold.

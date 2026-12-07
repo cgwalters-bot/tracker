@@ -17,6 +17,9 @@ protected = [".github/agentic-job/runner-profiles.json"]
 create_pull_request = { max = 1 }
 add_comment = { max = 1 }
 noop = { max = 1 }
+# Same in-repo branches as dispatch.toml (#2100).
+own-branch-repos = ["cgwalters-forge/agent-board", "cgwalters-forge/agentic-job"]
+in-repo-pull-requests = true
 missing_tool = { max = 1 }
 missing_data = { max = 1 }
 

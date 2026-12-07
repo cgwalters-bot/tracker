@@ -34,6 +34,8 @@ max_patch_files = 10000
 protected = [".github/agentic-job/runner-profiles.json"]
 
 [github.outputs]
+# Fix rounds push to the in-repo branches dispatch.toml opens (#2100).
+own-branch-repos = ["cgwalters-forge/agent-board", "cgwalters-forge/agentic-job"]
 # `replacement_max_commits` is what lets a fix rewrite the branch
 # (agentic-job's docs/safe-outputs.md, "Replacing the complete series"):
 # review feedback is folded into the commit it corrects, never a commit of
