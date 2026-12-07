@@ -8,7 +8,7 @@ sources:
     sha: 61261301421a394b167c737939dc27a3ce7f382a
   - repo: bootc-dev/bootc
     path: CONTRIBUTING.md
-    sha: 298b76cf4d9f07c33cf6b9084ed689ef2a6e7cde
+    sha: dd09f77ea3e8a8c06acad3dbb18fa5fe37942600
   - repo: bootc-dev/bootc
     path: REVIEW.md
     sha: 3068dd57b2c3ef45cb1c3147442e8d63505bb643
@@ -18,10 +18,7 @@ sources:
   - repo: bootc-dev/bootc
     path: .gemini
     sha: e74adbff6981febb684371fcd5c9a26add88638f
-  - repo: bootc-dev/bootc
-    path: .github/agents
-    sha: 6bbb2d214ab5c0dded74153f51268425e029088b
-checked: 2026-11-11; default-branch sources and policy-name inventory rechecked against GitHub
+checked: 2026-12-07 (CONTRIBUTING.md wording only; .github/agents removed upstream); default-branch sources and policy-name inventory rechecked against GitHub
 rebase: any
 ---
 
