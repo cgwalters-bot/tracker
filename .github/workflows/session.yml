@@ -72,7 +72,7 @@ jobs:
             --prompt "$PROMPT" >> "$GITHUB_OUTPUT"
   run:
     needs: profile
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@e8247c23a19a3ff91e64c2e4a7baba77cb5a72ad # main, listening sessions (actions#353)
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@6a8a242e04d4e4d4329716e16c6e1319e773e376 # main, agentic-job v0.6.23 (actions#368)
     permissions:
       contents: read
       issues: write
