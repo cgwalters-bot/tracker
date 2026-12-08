@@ -892,7 +892,7 @@ review/non-review jobs mutually exclusively. Non-review profile, ordinary
 enter those jobs.
 
 The separate literal ordinary-wrapper call pins
-[actions at `6a8a242`](https://github.com/cgwalters-forge/actions/blob/6a8a242e04d4e4d4329716e16c6e1319e773e376/.github/workflows/cgwalters-agentic-job.yml).
+[actions at `078f8ac`](https://github.com/cgwalters-forge/actions/blob/078f8ac268019a6801dbbd5de45f131f7f0a070d/.github/workflows/cgwalters-agentic-job.yml).
 It receives only kind/repo/item/head/pool and a fixed task hint, no apply PAT or
 provider key. The wrapper owns trusted `REVIEW_POOLS` resolution (explicit
 agent/model and optional base-owned config, no ordinary fallback), fixed
@@ -907,9 +907,9 @@ layer, not in a second tracker pool resolver.
 exclusive jobs, malformed/missing head, expected-head forwarding, exact title,
 and unchanged non-review/legacy contracts. It does **not** prove stale-head
 rejection or checked submission. Immutable wrapper boundary tests are
-[cgwalters-agentic-job.test.mjs](https://github.com/cgwalters-forge/actions/blob/6a8a242e04d4e4d4329716e16c6e1319e773e376/.github/workflows/cgwalters-agentic-job.test.mjs)
+[cgwalters-agentic-job.test.mjs](https://github.com/cgwalters-forge/actions/blob/078f8ac268019a6801dbbd5de45f131f7f0a070d/.github/workflows/cgwalters-agentic-job.test.mjs)
 (including missing/unknown pool, head/admission and pre-submit checks) and
-[review_wrapper.rs](https://github.com/cgwalters-forge/actions/blob/6a8a242e04d4e4d4329716e16c6e1319e773e376/lint/tests/review_wrapper.rs)
+[review_wrapper.rs](https://github.com/cgwalters-forge/actions/blob/078f8ac268019a6801dbbd5de45f131f7f0a070d/lint/tests/review_wrapper.rs)
 (credential, immutable dependency and checked-publication boundaries).
 `just test-review-wrapper PATH` runs both suites from a read-only checkout at
 that exact SHA. It needs Node and Cargo, and Cargo may fetch locked dependencies
@@ -1013,7 +1013,7 @@ including actions and agentic-job: defining a legacy review wrapper locally
 is no longer an exemption from installing the ordinary caller. `review_pin`
 is replaced by `review_workflow = dispatch.yml` and the full `review_call`
 at the same immutable actions revision as tracker's `dispatch.yml` review
-job, `6a8a242e04d4e4d4329716e16c6e1319e773e376`.
+job, `078f8ac268019a6801dbbd5de45f131f7f0a070d`.
 
 The concrete threat is a moving review wrapper changing the workflow gate
 without a reviewed pin update. `just forge-sync` reads the selected workflow

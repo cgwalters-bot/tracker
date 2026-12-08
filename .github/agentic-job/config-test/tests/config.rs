@@ -1557,7 +1557,7 @@ fn dispatch_forwards_optional_issue_repository_without_redirecting_work() {
     // Keep this dispatch-only pin separate from the review release train's
     // literal wrapper references, which it scans and rewrites in this file.
     let wrapper = "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml";
-    assert!(has_line(run, &format!("    uses: {wrapper}@6a8a242e04d4e4d4329716e16c6e1319e773e376")));
+    assert!(has_line(run, &format!("    uses: {wrapper}@078f8ac268019a6801dbbd5de45f131f7f0a070d")));
     for line in [
         "      repo: ${{ inputs.repo }}",
         "      item: ${{ inputs.item }}",
@@ -3615,8 +3615,8 @@ fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_an
                 .is_some_and(|(path, pin)| path == "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml"
                      && matches!(
                          (file.as_str(), pin),
-                         ("dispatch.yml", "6a8a242e04d4e4d4329716e16c6e1319e773e376")
-                             | ("session.yml", "6a8a242e04d4e4d4329716e16c6e1319e773e376")
+                         ("dispatch.yml", "078f8ac268019a6801dbbd5de45f131f7f0a070d")
+                             | ("session.yml", "078f8ac268019a6801dbbd5de45f131f7f0a070d")
                      ));
             // These callers compose the harness directly: policy/check/apply and the
             // actions must run at one immutable source revision. Its workflow
