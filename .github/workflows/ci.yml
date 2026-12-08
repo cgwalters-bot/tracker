@@ -810,7 +810,8 @@ jobs:
           const now = Date.parse('2026-11-21T23:00:00Z');
           const states = ['queued', 'waiting', 'pending', 'requested', 'in_progress'];
           const runs = (...workflow_runs) => ({ total_count: workflow_runs.length, workflow_runs });
-          const latest = minutes => runs({ status: 'completed', created_at: new Date(now - minutes * 60_000).toISOString() });
+          const run = (id, status, minutes) => ({ id, status, created_at: new Date(now - minutes * 60_000).toISOString() });
+          const latest = minutes => runs(run(42, 'completed', minutes));
           const list = filter => ['api', '--method', 'GET', `repos/${repo}/actions/workflows/promote.yml/runs`, '-f', 'per_page=1', '-f', filter];
           const history = list(`branch=${branch}`);
           const active = states.map(status => list(`status=${status}`));
@@ -830,48 +831,55 @@ jobs:
           }
 
           function wake(config, responses) {
-            let calls = 0;
-            try {
-              runInNewContext(wakeScript(), {
-                Date: class extends Date { static now() { return now; } },
-                process: { env: { GITHUB_REPOSITORY: repo, DEFAULT_BRANCH: branch } },
-                console: { log() {} },
-                require(module) {
-                  if (module === 'node:fs') return { readFileSync(file) {
-                    assert.equal(file, '.github/pass.json');
-                    return JSON.stringify(config);
-                  } };
-                  assert.equal(module, 'node:child_process');
-                  return { execFileSync(command, args, options) {
-                    assert.equal(command, 'gh');
-                    assert.equal(options.timeout, 10_000);
-                    const expected = responses[calls++];
-                    assert.ok(expected, `unexpected call: ${args.join(' ')}`);
-                    assert.deepEqual([...args], expected[0]);
-                    if (expected[1] instanceof Error) throw expected[1];
-                    return JSON.stringify(expected[1]);
-                  } };
-                },
-              });
-            } finally {
-              assert.equal(calls, responses.length);
-            }
+            const calls = [], logs = [], files = [];
+            const process = { env: { GITHUB_REPOSITORY: repo, DEFAULT_BRANCH: branch } };
+            runInNewContext(wakeScript(), {
+              Date: class extends Date { static now() { return now; } }, process,
+              console: { log: message => logs.push(message) },
+              require(module) {
+                if (module === 'node:fs') return { readFileSync(file) {
+                  files.push(file);
+                  return JSON.stringify(config);
+                } };
+                assert.equal(module, 'node:child_process');
+                return { execFileSync(command, args, options) {
+                  const [, response] = responses[calls.length] ?? [];
+                  calls.push([command, [...args], options.timeout, [...options.stdio]]);
+                  if (response instanceof Error) throw response;
+                  return JSON.stringify(response);
+                } };
+              },
+            });
+            assert.deepEqual(files, ['.github/pass.json']);
+            assert.deepEqual(calls, responses.map(([args]) => ['gh', args, 10_000, ['ignore', 'pipe', 'pipe']]));
+            assert.equal(logs.length, 1);
+            return [process.exitCode ?? 0, logs[0]];
           }
 
           test('promote wake is off unless the caller enables publication', () => {
-            for (const config of [{}, { promote: {} }, { promote: { publish: false } }, { promote: { publish: 'true' } }]) wake(config, []);
+            for (const config of [{}, { promote: {} }, { promote: { publish: false } }, { promote: { publish: 'true' } }]) {
+              assert.deepEqual(wake(config, []), [0, 'Promotion wake: skip: promotion publication is off']);
+            }
           });
 
           test('promote wakes once when history is absent or the newest run is over 60 minutes old', () => {
-            for (const entry of [runs(), latest(61)]) wake(enabled, [[history, entry], ...active.map(args => [args, runs()]), [history, entry], [dispatch]]);
-            for (const age of [0, 59, 60]) wake(enabled, [[history, latest(age)]]);
+            for (const [entry, detail] of [[runs(), 'no default-branch run listed'], [latest(61), 'default-branch run 42, status=completed, age=3660s']]) {
+              assert.deepEqual(wake(enabled, [[history, entry], ...active.map(args => [args, runs()]), [history, entry], [dispatch, 'fixture dispatch response']]),
+                [0, `Promotion wake: dispatch accepted, promotion start not confirmed: no active or recent run found; ${detail}`]);
+            }
+            for (const age of [0, 59, 60]) {
+              assert.deepEqual(wake(enabled, [[history, latest(age)]]),
+                [0, `Promotion wake: skip: latest run is recent (default-branch history); default-branch run 42, status=completed, age=${age * 60}s`]);
+            }
           });
 
           test('any active promote run prevents a wake even when the newest run is old and completed', () => {
             for (const [i, status] of states.entries()) {
-              wake(enabled, [[history, latest(61)], ...active.slice(0, i).map(args => [args, runs()]), [active[i], runs({ status })]]);
+              assert.deepEqual(wake(enabled, [[history, latest(61)], ...active.slice(0, i).map(args => [args, runs()]), [active[i], runs(run(41, status, 180))]]),
+                [0, `Promotion wake: skip: active run found (${status} check); run 41, status=${status}, age=10800s; default-branch run 42, status=completed, age=3660s`]);
             }
-            wake(enabled, [[history, runs({ status: 'in_progress' })]]);
+            assert.deepEqual(wake(enabled, [[history, runs({ status: 'in_progress' })]]),
+              [0, 'Promotion wake: skip: latest run is active (default-branch history); default-branch run unknown, status=in_progress, age=unknown']);
           });
 
           test('a cron run queued during the active-run checks prevents dispatch', () => {
@@ -892,10 +900,11 @@ jobs:
             : cronQueued && args.includes('status=queued') ? [{ status: 'queued' }] : [];
           console.log(JSON.stringify({ total_count: workflow_runs.length, workflow_runs }));
           `, { mode: 0o755 });
-              execFileSync(process.execPath, ['wake.cjs'], {
-                cwd: dir, env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: repo, DEFAULT_BRANCH: branch },
+              const output = execFileSync(process.execPath, ['wake.cjs'], {
+                cwd: dir, encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: repo, DEFAULT_BRANCH: branch },
               });
               assert.equal(readFileSync(join(dir, 'cron-queued'), 'utf8'), '');
+              assert.match(output, /^Promotion wake: skip: latest run is active \(final default-branch history\); default-branch run unknown, status=queued, age=\d+s\n$/);
             } finally {
               rmSync(dir, { recursive: true, force: true });
             }
@@ -903,13 +912,15 @@ jobs:
 
           test('an unreadable check does not dispatch, and a dispatch failure is not retried', () => {
             const apiError = new Error('fixture API failure');
-            for (const input of [apiError, {}, runs({ status: 'completed', created_at: 'invalid' })]) {
-              assert.throws(() => wake(enabled, [[history, input]]), /fixture API failure|invalid promote/);
-            }
-            assert.throws(() => wake(enabled, [[history, latest(61)], [active[0], apiError]]), apiError);
             const checked = [[history, runs()], ...active.map(args => [args, runs()])];
-            assert.throws(() => wake(enabled, [...checked, [history, apiError]]), apiError);
-            assert.throws(() => wake(enabled, [...checked, [history, runs()], [dispatch, apiError]]), apiError);
+            for (const [responses, reason] of [
+              [[[history, apiError]], 'undetermined: could not read default-branch history'],
+              [[[history, { total_count: 1, workflow_runs: [], extra: 'fixture raw payload' }]], 'undetermined: incomplete default-branch history'],
+              [[[history, runs({ id: 42, status: 'completed', created_at: 'invalid' })]], 'undetermined: incomplete default-branch history; default-branch run 42, status=completed, age=unknown'],
+              [[[history, latest(61)], [active[0], apiError]], 'undetermined: could not read queued run listing; default-branch run 42, status=completed, age=3660s'],
+              [[...checked, [history, apiError]], 'undetermined: could not read final default-branch history; no default-branch run listed'],
+              [[...checked, [history, runs()], [dispatch, apiError]], 'dispatch not confirmed; no default-branch run listed'],
+            ]) assert.deepEqual(wake(enabled, responses), [1, `Promotion wake: ${reason}`]);
           });
       # Also executed by just test-supervisor-workflow, with local mock artifacts.
       - name: Test supervisor artifact hand-back
