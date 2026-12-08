@@ -3,7 +3,16 @@
   "release": {
     "repository": "cgwalters-forge/agentic-job",
     "fork": "cgwalters-bot/agentic-job",
-    "workflow": "release.yml"
+    "workflow": "release.yml",
+    "files": [
+      "crates/secure-host/Cargo.toml",
+      "crates/secure-host/fuzz/Cargo.lock"
+    ],
+    "lockPackages": {
+      "crates/secure-host/fuzz/Cargo.lock": [
+        "secure-host"
+      ]
+    }
   },
   "tracking": "cgwalters-forge/tracker",
   "threshold": 5,
