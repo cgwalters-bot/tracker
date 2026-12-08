@@ -1624,9 +1624,8 @@ bump-agent-board:
 review-gate:
     @jq -e 'type == "array" and any(.[]; .type == "pull_request" and .parameters.required_approving_review_count >= 1 and .parameters.dismiss_stale_reviews_on_push == true)' > /dev/null
 
-# review-gate on each fixture under .github/ruleset-check, which must
-# pass if its name starts with pass- and fail otherwise.
-test-review-gate:
+# Ruleset fixtures must pass if named pass-* and fail otherwise.
+test-review-gate: (check-same-repo-head "fixtures")
     #!/usr/bin/env bash
     set -euo pipefail
     for f in .github/ruleset-check/*.json; do
@@ -1636,10 +1635,11 @@ test-review-gate:
       echo "ok $f ($want)"
     done
 
-# review-gate on the default branch of every repository in
-# unprotected_files.repos (ruleset-check.yml). A repository that fails it,
-# or whose rules cannot be read, gets a ::error with the pull_request rules
-# found and is listed in the step output `failed`; then the recipe fails.
+# Run the manual workflow's read-only probe locally, or run just its fixtures.
+check-same-repo-head mode='live':
+    @bash -o pipefail -c 'yq ".jobs.check.steps[] | select(.id == \"check\") | .run" .github/workflows/same-repo-head-check.yml | bash -s -- "$1"' _ "$1"
+
+# Report default-branch review drift (including unreadable rules) in `failed`.
 check-review-gate:
     #!/usr/bin/env bash
     set -euo pipefail
