@@ -111,15 +111,11 @@ existing branch in the target repository. Leave it out to start from `main`.
 Other dispatch kinds do not accept the override, and midstream and secondary
 bounds still limit the base to `main`.
 
-Same-repository PR heads are on for agent-board and agentic-job (#2100):
-`dispatch.toml` and `fix.toml` list exactly those two repositories in
-`own-branch-repos`, and `dispatch.toml` sets `in-repo-pull-requests = true`.
-They need agentic-job v0.6.23 or later, which the wrappers pin. Because these
-bounds exempt `.github`, apply opens an in-repo PR only after the repository's
-default branch has `.github/agentic-job/accept-in-repo-pull-requests` naming
-it. Add that file only after checking that the repository's `push` and
-same-repository `pull_request` workflows keep PR code away from secrets, write
-permissions and OIDC. Never use an organization wildcard here.
+Tracker has configured two pilots for same-repository PR heads (#2100):
+`cgwalters-forge/agent-board` and `cgwalters-forge/agentic-job`. Target opt-in
+and an operator-approved canary are still required. See the
+[readiness check and canary](#same-repository-head-rollout-2100) before using
+this path. Keep `stackHeld` off.
 
 For a staged implement issue, add `-f issue_repo=cgwalters-forge/tracker`:
 `N` then names the issue there, while `repo` remains the checkout and PR
@@ -142,6 +138,113 @@ keeps the list of such repositories. `cgwalters-bot/praxis-credential-broker`
 is the one so far (praxis-credential-broker#37). It is in the pass's `follow`
 and `workRepositories`, but `pr.noMerge` disables new automatic merge/queue
 admissions. Its deployment stays in the operator's private infrastructure.
+
+### Same-repository head rollout (#2100)
+
+Run [same-repo-head-check](../.github/workflows/same-repo-head-check.yml) manually
+on tracker's default branch. It uses the read-only job token and makes no
+changes. It checks only the two exact targets from [#2110], not every repository
+the ordinary bounds admit. It checks the pilot entries in `dispatch.toml`,
+`implement-secondary.toml` and `fix.toml`, confirms ordinary admission using
+the live repository metadata, reads required opt-ins on each target's default
+branch, and reports effective rules for `dispatch/implement/agent-run-2100`.
+The pinned [apply contract] requires no matching rules for the actual new head
+and no classic branch protection anywhere in the target. A failed or unreadable
+probe is not ready. A passing read check is not rollout approval: one sample
+cannot prove rules are absent on other refs, and the job token is not the
+publishing credential. Leave the normal default-branch approval rules in place.
+Run `just test-review-gate` for offline fixtures or `just check-same-repo-head`
+with a read credential to run the actual probe locally.
+
+Before either maintainer opts in, record the following in the pilot review:
+
+- Verify the identity and permissions of the credential used by dispatch's
+  apply job (`cgwalters-bot`), not the readiness job. In an operator-controlled
+  context with the actual publishing credential, `gh api user --jq .login`
+  should return `cgwalters-bot`; `gh api repos/OWNER/REPO --jq .permissions.push`
+  should return `true`. Also verify the credential grants contents and pull
+  request writes on that repository. With the same credential, query the
+  classic protection count; apply must be able to read a zero, not just rely
+  on what a maintainer sees in branch settings. Do not pass the credential to
+  the readiness workflow or print it. Unknown access is not ready; only the
+  authorized canary proves end-to-end publication.
+
+  ```bash
+  gh api graphql -f owner=cgwalters-forge -f name=REPO -f query='
+    query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) { branchProtectionRules(first: 1) { totalCount } }
+    }' --jq .data.repository.branchProtectionRules.totalCount
+  ```
+- Audit every workflow reachable on a `dispatch/**` push and on a
+  same-repository `pull_request` (including `synchronize`). Follow reusable
+  workflows, checked-out code and downstream triggers such as `workflow_run`.
+  Confirm unreviewed head code cannot reach secrets (including organization and
+  environment secrets), write tokens, OIDC, or caches and artifacts consumed by
+  privileged runs. Verify which refs can reach deployment environments and
+  keep the approved base and merge-queue paths distinct from head execution.
+  A docs-only canary is not a substitute for this audit.
+
+[agent-board#1383] is the open opt-in dependency. For the agentic-job maintainer:
+the opt-in is missing on `cgwalters-forge/agentic-job`'s default branch. After
+the audit, propose `.github/agentic-job/accept-in-repo-pull-requests` there with
+the exact line `cgwalters-forge/agentic-job`; do not add a wildcard. The expected
+line for agent-board is `cgwalters-forge/agent-board`. Keep both reviews in their
+own repositories. Tracker changes neither target.
+
+The full canary is also blocked on the fix path. With the current `.github`
+exemption in `fix.toml`, the pinned apply requires a separate default-branch
+`.github/agentic-job/accept-workflow-pushes` opt-in on the head repository even
+for a docs-only fix; the probe could not read this file on either pilot. This
+opt-in also permits workflow pushes, so do not add it just to unblock a docs
+canary. The operator must separately review how to meet the fix prerequisite
+without widening trust. This slice changes neither opt-ins nor fix bounds.
+
+**Authorized canary (not run by the readiness job).** After the maintainer and
+operator have approved the audit and the pilot meets the new-head and fix
+prerequisites, use the existing dispatch and review lanes:
+
+1. Dispatch `implement` against an approved docs-only issue on `main`. Check
+   the resulting PR has the pilot itself as head repository, a
+   `dispatch/implement/…` head, the intended base and author, and the expected
+   CI runs and apply receipt. For both implement runs, check the actual head's
+   effective rules once the run ID is known and before approving apply. Do not
+   waive an environment or approval gate. Put the parent under an existing
+   `hold` label before it can pass the merge gates; keep it open until the child
+   is published and poll's wait is observed.
+2. Dispatch `fix` on that PR for one docs correction. Verify the head SHA
+   changes on the same PR and branch, with the expected `synchronize` checks
+   and fresh review on the new head.
+3. Accept a separate docs-only implement plan with an explicit `stacks_on`
+   naming the issue the parent's PR closes (or manually dispatch the child with
+   `base` set to the exact parent head). Confirm the child is in the same
+   repository, bases on the parent head, and shows only the child's change.
+   Record that poll does not merge or queue it on that base.
+4. Release the hold and merge the parent through normal review and merge gates.
+   Keep the parent head until retargeting is observed. Record the poll decision
+   that retargets the child and verify its base is the branch the parent merged
+   into. Do not count a base change made by GitHub or a person as a pass.
+   Verify the child diff and rerun checks/review as usual; an approval from
+   before the base change must not carry it through the merge gate. Record the
+   run links, PRs, refs, SHAs and review results on #2100 before any rollout.
+
+Without target opt-in, an ordinary new PR goes to the bot fork. Patches
+touching `.github` and new PRs from a replacement series also use the fork;
+apply refuses those patches on an in-repository stack base rather than opening
+a fork head there. A fork head must hold the stack, not become its base.
+Use [agent-board#1388]'s fork head for comparison instead of doing another
+write. If the canary fails, pause new pilot dispatches,
+keep `stackHeld` off and close or finish the canary PRs through normal review.
+The target maintainer can remove the opt-in through normal review to return new
+PRs to the fork; tracker can turn off `in-repo-pull-requests` in both implement
+bounds by reviewed PR. Neither moves existing heads. Leave their fix routing
+intact while draining them, but do not assume a fix is available if its
+prerequisite is missing. Do not broaden permissions or bypass rules to rescue a
+run. Do not enable `stackHeld` until the whole path is proven and reviewed.
+
+[#2110]: https://github.com/cgwalters-forge/tracker/pull/2110
+[agent-board#1383]: https://github.com/cgwalters-forge/agent-board/pull/1383
+[agent-board#1388]: https://github.com/cgwalters-forge/agent-board/pull/1388
+[apply contract]: https://github.com/cgwalters-forge/agentic-job/blob/ce21ddb3af81f0b1b77bfbd347311aee867be2e2/docs/safe-outputs.md#pushing-to-a-pull-requests-branch
 
 ### Broker review prerequisites (#1237)
 

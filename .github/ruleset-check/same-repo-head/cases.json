@@ -1,0 +1,80 @@
+{
+  "responses": {
+    "": {
+      "full_name": "cgwalters-forge/agent-board",
+      "owner": { "login": "cgwalters-forge", "type": "Organization" },
+      "fork": false,
+      "private": false,
+      "archived": false,
+      "disabled": false,
+      "default_branch": "trunk/pilot"
+    },
+    "/contents/.github/agentic-job/accept-in-repo-pull-requests?ref=trunk%2Fpilot": {
+      "type": "file",
+      "encoding": "base64",
+      "size": 27,
+      "content": "Y2d3YWx0ZXJzLWZvcmdlL2FnZW50LWJvYXJkCg==\n"
+    },
+    "/contents/.github/agentic-job/accept-workflow-pushes?ref=trunk%2Fpilot": {
+      "type": "file",
+      "encoding": "base64",
+      "size": 27,
+      "content": "Y2d3YWx0ZXJzLWZvcmdlL2FnZW50LWJvYXJkCg==\n"
+    },
+    "/rules/branches/dispatch%2Fimplement%2Fagent-run-2100?per_page=100": []
+  },
+  "cases": [
+    { "name": "opt-in on the actual default branch; no matching rules", "pass": true, "detail": "accept-in-repo-pull-requests: present" },
+    { "name": "no opt-in read without the workflow exemption", "no_exemption": [0, 1, 2], "no_opt_in_read": ["accept-in-repo-pull-requests", "accept-workflow-pushes"], "pass": true, "detail": "accept-in-repo-pull-requests: not required" },
+    { "name": "no fix opt-in read without the fix exemption", "no_exemption": [2], "no_opt_in_read": ["accept-workflow-pushes"], "pass": true, "detail": "accept-in-repo-pull-requests: present; accept-workflow-pushes: not required" },
+    { "name": "ASCII case and CRLF match apply", "pass": true, "detail": "accept-in-repo-pull-requests: present", "text": " CGWALTERS-FORGE/AGENT-BOARD\r\n" },
+    { "name": "other line separators do not match apply", "pass": false, "detail": "missing exact repository line", "text": "other\u2028cgwalters-forge/agent-board\u2028other" },
+    { "name": "do not trim non-White_Space controls", "pass": false, "detail": "missing exact repository line", "text": "\u001ccgwalters-forge/agent-board\n" },
+    { "name": "unknown declared size", "pass": false, "detail": "accept-in-repo-pull-requests: absent or unreadable", "opt_in": { "size": null } },
+    { "name": "oversized declared file", "pass": false, "detail": "accept-in-repo-pull-requests: absent or unreadable", "opt_in": { "size": 4097 } },
+    { "name": "oversized decoded file", "pass": false, "detail": "accept-in-repo-pull-requests: absent or unreadable", "text": "cgwalters-forge/agent-board\n", "padding": 4096 },
+    {
+      "name": "not found or unreadable opt-in", "pass": false, "detail": "accept-in-repo-pull-requests: absent or unreadable",
+      "responses": { "/contents/.github/agentic-job/accept-in-repo-pull-requests?ref=trunk%2Fpilot": null }
+    },
+    {
+      "name": "missing fix opt-in", "pass": false, "detail": "accept-workflow-pushes: absent or unreadable",
+      "responses": { "/contents/.github/agentic-job/accept-workflow-pushes?ref=trunk%2Fpilot": null }
+    },
+    {
+      "name": "wrong repository line", "pass": false, "detail": "missing exact repository line",
+      "text": "cgwalters-forge/*\n"
+    },
+    {
+      "name": "unreadable opt-in content", "pass": false, "detail": "accept-in-repo-pull-requests: absent or unreadable",
+      "opt_in": { "content": "!" }
+    },
+    {
+      "name": "effective rules block apply", "pass": false, "detail": "creation",
+      "responses": { "/rules/branches/dispatch%2Fimplement%2Fagent-run-2100?per_page=100": [{ "type": "creation", "ruleset_id": 123, "ruleset_source": "cgwalters-forge" }] }
+    },
+    {
+      "name": "rules error is not an empty array", "pass": false, "detail": "(first page): unknown",
+      "responses": { "/rules/branches/dispatch%2Fimplement%2Fagent-run-2100?per_page=100": { "message": "Not Found" } }
+    },
+    {
+      "name": "rules read failure is not an empty array", "pass": false, "detail": "(first page): unknown",
+      "responses": { "/rules/branches/dispatch%2Fimplement%2Fagent-run-2100?per_page=100": null }
+    },
+    {
+      "name": "fork is not an ordinary target", "pass": false, "detail": "not an admitted public, active non-fork",
+      "metadata": { "fork": true }
+    },
+    { "name": "missing owner", "pass": false, "detail": "metadata unknown", "metadata": { "owner": null } },
+    { "name": "wrong organization", "pass": false, "detail": "metadata unknown", "metadata": { "owner": { "login": "other-org", "type": "Organization" } } },
+    { "name": "wrong owner type", "pass": false, "detail": "metadata unknown", "metadata": { "owner": { "login": "cgwalters-forge", "type": "User" } } },
+    {
+      "name": "missing metadata is not a non-fork", "pass": false, "detail": "metadata unknown",
+      "responses": { "": null }
+    },
+    {
+      "name": "unknown default branch never falls back to main", "pass": false, "detail": "accept-in-repo-pull-requests: default branch unknown",
+      "metadata": { "default_branch": null }
+    }
+  ]
+}

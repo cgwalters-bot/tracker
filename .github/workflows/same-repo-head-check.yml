@@ -1,0 +1,206 @@
+name: same-repo-head-check
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    # A readiness report about deployed bounds must use the default branch.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - "${1:-live}" <<'PY'
+          import base64
+          import json
+          import subprocess
+          import sys
+          import tomllib
+          from pathlib import Path
+          from urllib.parse import quote
+
+          # Do not discover targets from the organization-wide admission rule.
+          # Only the exact #2110 pilots are in scope, even if other bounds grow.
+          PILOTS = ('cgwalters-forge/agent-board', 'cgwalters-forge/agentic-job')
+          SAMPLE = 'dispatch/implement/agent-run-2100'
+          NEW_HEAD = 'accept-in-repo-pull-requests'
+          FIX_HEAD = 'accept-workflow-pushes'
+          OPT_IN_MAX = 4096  # Same bound as the pinned apply.
+          # Rust's str::trim uses Unicode White_Space, not Python's str.isspace.
+          LINE_SPACE = ('\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005'
+                        '\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000')
+
+          def load_bounds():
+              root = Path('.github/agentic-job')
+              bounds = [tomllib.loads((root / f'{name}.toml').read_text())
+                        for name in ('dispatch', 'implement-secondary', 'fix')]
+              for i, bound in enumerate(bounds):
+                  outputs = bound['github']['outputs']
+                  if (sorted(outputs['own-branch-repos']) != list(PILOTS)
+                          or (i < 2 and outputs.get('in-repo-pull-requests') is not True)):
+                      sys.exit('Not ready: caller bounds no longer match the two enabled #2110 pilots')
+              return bounds
+
+          def admitted(bound, repo):
+              return 'github.com' in bound['hosts'] and (
+                  repo in bound['repos'] or {'org': repo.split('/')[0], 'forks': False} in bound['repos'])
+
+          def gh_get(path):
+              try:
+                  return json.loads(subprocess.check_output(
+                      ['gh', 'api', '--hostname', 'github.com', '--method', 'GET', path],
+                      timeout=15, stderr=subprocess.DEVNULL))
+              except (OSError, subprocess.SubprocessError, ValueError):
+                  return None
+
+          def opt_in_status(file, repo):
+              if isinstance(file, dict) and file.get('type') == 'file' and file.get('encoding') == 'base64':
+                  size = file.get('size')
+                  if type(size) is not int or not 0 <= size <= OPT_IN_MAX:
+                      return 'absent or unreadable'
+                  try:
+                      content = file['content'].encode('ascii').translate(None, b' \t\n\r\x0c')
+                      data = base64.b64decode(content, validate=True)
+                  except (KeyError, AttributeError, ValueError):
+                      pass
+                  else:
+                      if len(data) <= OPT_IN_MAX and base64.b64encode(data) == content:
+                          for line in data.decode(errors='replace').split('\n'):
+                              line = line.strip(LINE_SPACE)
+                              if line.isascii() and line.lower() == repo:
+                                  return 'present'
+                          return 'missing exact repository line'
+              return 'absent or unreadable'
+
+          def check(repo, bounds, get):
+              endpoint = f'repos/{repo}'
+              meta = get(endpoint)
+              owner = meta.get('owner') if isinstance(meta, dict) else None
+              if (not isinstance(meta, dict) or meta.get('full_name') != repo
+                      or not isinstance(owner, dict) or owner.get('type') != 'Organization'
+                      or owner.get('login') != repo.split('/')[0]
+                      or any(meta.get(key) is not False for key in ('fork', 'private', 'archived', 'disabled'))
+                      or not all(admitted(bound, repo) for bound in bounds)):
+                  return False, 'not an admitted public, active non-fork or metadata unknown'
+
+              default = meta.get('default_branch')
+              default_known = isinstance(default, str) and bool(default.strip())
+
+              def workflow_exempt(bound):
+                  e = bound.get('unprotected_files', {})
+                  return repo in e.get('repos', []) and '.github' in e.get('dot_folders', [])
+
+              def opt_in(name, required):
+                  if not required:
+                      return 'not required'
+                  if not default_known:
+                      return 'default branch unknown'
+                  return opt_in_status(get(f'{endpoint}/contents/.github/agentic-job/{name}?ref={quote(default, safe="")}'), repo)
+
+              new_head = opt_in(NEW_HEAD, any(workflow_exempt(b) for b in bounds[:2]))
+              fix_head = opt_in(FIX_HEAD, workflow_exempt(bounds[2]))
+
+              rules = get(f'{endpoint}/rules/branches/{quote(SAMPLE, safe="")}?per_page=100')
+              # Any rule blocks this apply path. One page suffices to distinguish
+              # empty from nonempty; a nonempty page need not list every rule.
+              if isinstance(rules, list) and all(isinstance(r, dict) and isinstance(r.get('type'), str) for r in rules):
+                  found = json.dumps([{k: r[k] for k in ('type', 'ruleset_id', 'ruleset_source') if k in r}
+                                      for r in rules])
+              else:
+                  found = 'unknown'
+              ready = all(status in ('present', 'not required') for status in (new_head, fix_head))
+              return (default_known and ready and found == '[]',
+                      f'default branch {json.dumps(default) if default_known else "unknown"}; '
+                      f'{NEW_HEAD}: {new_head}; {FIX_HEAD}: {fix_head}; '
+                      f'effective rules on {SAMPLE} (first page): {found}')
+
+          def report(bounds):
+              failed = False
+              for repo in PILOTS:
+                  ok, detail = check(repo, bounds, gh_get)
+                  if ok:
+                      print(f'{repo}: read checks passed; manual prerequisites unverified; {detail}')
+                  else:
+                      print(f'::error::{repo}: not ready; {detail}')
+                      failed = True
+              return failed
+
+          def test_fixtures():
+              from contextlib import redirect_stdout
+              from io import StringIO
+              from unittest.mock import patch
+
+              data = json.loads(Path('.github/ruleset-check/same-repo-head/cases.json').read_text())
+              repo = PILOTS[0]
+              bound = {'hosts': ['github.com'], 'repos': [{'org': 'cgwalters-forge', 'forks': False}],
+                       'unprotected_files': {'repos': list(PILOTS), 'dot_folders': ['.github']}}
+              bounds = [bound, bound, bound | {'repos': list(PILOTS)}]
+              baseline = data['responses']
+              new_head_path = next(path for path in baseline if NEW_HEAD in path)
+              for case in data['cases']:
+                  responses = baseline | case.get('responses', {})
+                  if 'metadata' in case:
+                      responses[''] = baseline[''] | case['metadata']
+                  if 'opt_in' in case:
+                      responses[new_head_path] = baseline[new_head_path] | case['opt_in']
+                  if 'text' in case:
+                      text = case['text'].encode() + b' ' * case.get('padding', 0)
+                      responses[new_head_path] = responses[new_head_path] | {'content': base64.b64encode(text).decode()}
+                  policy = [b | {'unprotected_files': {}} if i in case.get('no_exemption', []) else b
+                            for i, b in enumerate(bounds)]
+                  for name in case.get('no_opt_in_read', []):
+                      del responses[next(path for path in responses if name in path)]
+                  ok, detail = check(repo, policy, lambda path: responses[path.removeprefix(f'repos/{repo}')])
+                  assert ok is case['pass'] and case['detail'] in detail, (case['name'], ok, detail)
+                  print(f'ok fixture: {case["name"]}')
+
+              def api(command, **_):
+                  assert command[:-1] == ['gh', 'api', '--hostname', 'github.com', '--method', 'GET']
+                  for pilot in PILOTS:
+                      if not command[-1].startswith(f'repos/{pilot}'):
+                          continue
+                      path = command[-1].removeprefix(f'repos/{pilot}')
+                      value = baseline[path]
+                      if not path:
+                          value = value | {'full_name': pilot}
+                      elif path.startswith('/contents/'):
+                          content = f'{pilot}\n'.encode()
+                          value = value | {'size': len(content), 'content': base64.b64encode(content).decode()}
+                      elif pilot == PILOTS[1]:
+                          raise subprocess.CalledProcessError(1, command)
+                      return json.dumps(value).encode()
+                  raise AssertionError(command)
+
+              output = StringIO()
+              with patch.object(subprocess, 'check_output', side_effect=api), redirect_stdout(output):
+                  try:
+                      live(bounds)
+                  except SystemExit as exit:
+                      assert exit.code == 1, exit.code
+                  else:
+                      raise AssertionError('live probe did not exit')
+              assert f'{repo}: read checks passed' in output.getvalue(), output.getvalue()
+              assert f'{PILOTS[1]}: not ready' in output.getvalue(), output.getvalue()
+              assert '(first page): unknown' in output.getvalue(), output.getvalue()
+              print('ok fixture: report includes both pilots and fails on an API error')
+
+          def live(bounds):
+              sys.exit(report(bounds))
+
+          test_fixtures()
+          if sys.argv[1] == 'live':
+              live(load_bounds())
+          if sys.argv[1] != 'fixtures':
+              sys.exit('Expected live or fixtures')
+          PY
