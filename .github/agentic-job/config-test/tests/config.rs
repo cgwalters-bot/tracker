@@ -3648,7 +3648,7 @@ fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_an
 // fixture and move both the commit and the version on the same line.
 #[test]
 fn review_wrapper_uses_the_release_pin() {
-    let pin = "cgwalters-forge/actions/.github/workflows/cgwalters-review.yml@6a8a242e04d4e4d4329716e16c6e1319e773e376 # main, agentic-job v0.6.23 (actions#368)";
+    let pin = "cgwalters-forge/actions/.github/workflows/cgwalters-review.yml@078f8ac268019a6801dbbd5de45f131f7f0a070d # main, agentic-job v0.6.24 (actions#368)";
     let workflow = read("../workflows/review.yml");
     let pinned = workflow.lines().any(|line| {
         let trimmed = line.trim_start();
