@@ -579,10 +579,22 @@ The eight-minute invocation uses the bot token and the same verified binary
 pin as the pass. Its four-write cap admits at most one whole publication,
 including the create-only branch write needed for rebasing or sign-off.
 With `promote.publish: true`, the applying pass's `next` job also dispatches
-one default-branch run if the newest run on that branch is more than 60 minutes
-old or absent and no promote run is active. The cron remains a fallback;
+one default-branch run if the newest run on that branch is completed and was
+created more than 60 minutes ago, or if none is listed, and no promote run is
+active. The cron remains a fallback;
 failed wake checks or dispatches do not stop the pass chain. This check is
 best effort: another run can start between the final read and dispatch.
+
+After merge, compare `Promotion wake:` lines in **Start promote if overdue**
+in successive `next` jobs with the [promotion run history](https://github.com/cgwalters-forge/tracker/actions/workflows/promote.yml).
+The log gives the reason and any observed run IDs, statuses and ages since
+creation. Open those run IDs to see their job history; an older queued run
+can block the wake even if a newer run completed. For `dispatch accepted`,
+compare the wake step's timestamp with `workflow_dispatch` runs on the default
+branch (not `schedule` runs), then check the jobs for an actual start time.
+The dispatch log is not proof that a run started, or that a nearby manual
+dispatch came from the wake. An undetermined result means a check could not
+decide; a dispatch that was not confirmed is not retried by that wake.
 
 A manual run may instead preview the [one-time draft-body repair](#one-time-draft-body-repair-blocked-on-the-footer-fix)
 through its `repair` input; that run writes nothing, and a scheduled run,

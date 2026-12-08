@@ -655,35 +655,66 @@ jobs:
           const { readFileSync } = require('node:fs');
           const { execFileSync } = require('node:child_process');
           const { GITHUB_REPOSITORY: repo, DEFAULT_BRANCH: branch } = process.env;
-          const gh = args => execFileSync('gh', args, { encoding: 'utf8', timeout: 10_000 });
-          function list(filter) {
-            const { total_count: count, workflow_runs: runs } = JSON.parse(gh([
+          const gh = args => execFileSync('gh', args, { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'] });
+          const active = ['queued', 'waiting', 'pending', 'requested', 'in_progress'];
+          const report = reason => console.log(`Promotion wake: ${reason}`);
+          let failure = 'undetermined: could not read promotion publication setting';
+          let history = '';
+          function list(filter, check) {
+            failure = `undetermined: could not read ${check}`;
+            const response = gh([
               'api', '--method', 'GET', `repos/${repo}/actions/workflows/promote.yml/runs`, '-f', 'per_page=1', '-f', filter,
-            ]));
+            ]);
+            failure = `undetermined: incomplete ${check}`;
+            const { total_count: count, workflow_runs: runs } = JSON.parse(response);
             if (!Number.isSafeInteger(count) || count < 0 || !Array.isArray(runs) || runs.length !== Math.min(count, 1)) {
               throw new Error('invalid promote run listing');
             }
             return runs;
           }
-          function overdue() {
-            const [latest] = list(`branch=${branch}`);
+          const creationTime = run => typeof run?.created_at === 'string' ? Date.parse(run.created_at) : NaN;
+          function describe(run, age) {
+            const id = Number.isSafeInteger(run?.id) && run.id > 0 ? run.id : 'unknown';
+            const status = run?.status === 'completed' || active.includes(run?.status) ? run.status : 'unknown';
+            return `run ${id}, status=${status}, age=${Number.isFinite(age) ? `${Math.floor(age / 1000)}s` : 'unknown'}`;
+          }
+          function overdue(check) {
+            const [latest] = list(`branch=${branch}`, check);
+            const age = Date.now() - creationTime(latest);
+            history = latest === undefined ? '; no default-branch run listed' : `; default-branch ${describe(latest, age)}`;
             if (latest === undefined) return true;
-            if (latest?.status !== 'completed') return false;
-            const created = typeof latest.created_at === 'string' ? Date.parse(latest.created_at) : NaN;
-            if (!Number.isFinite(created)) throw new Error('invalid promote run creation time');
-            return Date.now() - created > 60 * 60_000;
+            if (latest?.status !== 'completed') {
+              report(`${active.includes(latest?.status) ? 'skip: latest run is active' : 'undetermined: latest run status unknown'} (${check})${history}`);
+              return false;
+            }
+            if (!Number.isFinite(age)) throw new Error('invalid promote run creation time');
+            if (age > 60 * 60_000) return true;
+            report(`skip: latest run is recent (${check})${history}`);
+            return false;
           }
           function wake() {
-            if (JSON.parse(readFileSync('.github/pass.json', 'utf8')).promote?.publish !== true || !overdue()) return;
-            for (const status of ['queued', 'waiting', 'pending', 'requested', 'in_progress']) {
-              if (list(`status=${status}`).length) return;
+            if (JSON.parse(readFileSync('.github/pass.json', 'utf8')).promote?.publish !== true) {
+              return report('skip: promotion publication is off');
+            }
+            if (!overdue('default-branch history')) return;
+            for (const status of active) {
+              const runs = list(`status=${status}`, `${status} run listing`);
+              if (runs.length) {
+                return report(`skip: active run found (${status} check); ${describe(runs[0], Date.now() - creationTime(runs[0]))}${history}`);
+              }
             }
             // Catch a new cron run that arrived during the status checks.
-            if (!overdue()) return;
-            console.log('Dispatching promote.yml: no active or recent run.');
+            if (!overdue('final default-branch history')) return;
+            failure = 'dispatch not confirmed';
             gh(['workflow', 'run', 'promote.yml', '--repo', repo, '--ref', branch]);
+            report(`dispatch accepted, promotion start not confirmed: no active or recent run found${history}`);
           }
-          wake();
+          try {
+            wake();
+          } catch {
+            report(`${failure}${history}`);
+            process.exitCode = 1;
+          }
       - name: Start the next pass an interval after this one started
         env:
           GH_TOKEN: ${{ github.token }}
