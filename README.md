@@ -584,6 +584,11 @@ created more than 60 minutes ago, or if none is listed, and no promote run is
 active. The cron remains a fallback;
 failed wake checks or dispatches do not stop the pass chain. This check is
 best effort: another run can start between the final read and dispatch.
+GitHub can leave an accepted dispatch queued with no jobs for a day while
+later runs start and finish, and that run would block every wake. The
+repository variable `PROMOTE_STALE_QUEUED_MINUTES` (60 to 1440; unset is off)
+makes the wake ignore a queued run at least that old whose job listing is
+empty, and logs each ignored run. It cancels nothing.
 
 After merge, compare `Promotion wake:` lines in **Start promote if overdue**
 in successive `next` jobs with the [promotion run history](https://github.com/cgwalters-forge/tracker/actions/workflows/promote.yml).

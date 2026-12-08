@@ -826,13 +826,14 @@ jobs:
             assert.match(step, /^ {8}continue-on-error: true$/m);
             assert.match(step, /^ {8}timeout-minutes: 2$/m);
             assert.match(step, /^ {10}GH_TOKEN: \$\{\{ github.token \}\}$/m);
+            assert.match(step, /^ {10}STALE_QUEUED_MINUTES: \$\{\{ vars.PROMOTE_STALE_QUEUED_MINUTES \}\}$/m);
             assert.match(step, /^ {8}shell: node \{0\}$/m);
             return /^ {8}run: \|\n((?: {10}.*\n)+)/m.exec(step)[1].replace(/^ {10}/gm, '');
           }
 
-          function wake(config, responses) {
+          function wake(config, responses, env = {}) {
             const calls = [], logs = [], files = [];
-            const process = { env: { GITHUB_REPOSITORY: repo, DEFAULT_BRANCH: branch } };
+            const process = { env: { GITHUB_REPOSITORY: repo, DEFAULT_BRANCH: branch, ...env } };
             runInNewContext(wakeScript(), {
               Date: class extends Date { static now() { return now; } }, process,
               console: { log: message => logs.push(message) },
@@ -880,6 +881,32 @@ jobs:
             }
             assert.deepEqual(wake(enabled, [[history, runs({ status: 'in_progress' })]]),
               [0, 'Promotion wake: skip: latest run is active (default-branch history); default-branch run unknown, status=in_progress, age=unknown']);
+          });
+
+          test('a queued run with no jobs is ignored only when old enough and the stale check is set', () => {
+            const jobs = (id, total_count) => [['api', '--method', 'GET', `repos/${repo}/actions/runs/${id}/jobs`, '-f', 'per_page=1'], { total_count, jobs: [] }];
+            const stuck = runs(run(41, 'queued', 120));
+            const skip = 'Promotion wake: skip: active run found (queued check); run 41, status=queued, age=7200s; default-branch run 42, status=completed, age=3660s';
+            const ignored = '; ignored stale queued run 41, status=queued, age=7200s, no jobs';
+            const accepted = 'Promotion wake: dispatch accepted, promotion start not confirmed: no active or recent run found';
+            const rest = [...active.slice(1).map(args => [args, runs()]), [history, latest(61)], [dispatch, 'fixture dispatch response']];
+            for (const setting of [undefined, '', '0', '59', '1441', '120m', ' 120', '0120']) {
+              const off = setting ? '; stale queued check off: PROMOTE_STALE_QUEUED_MINUTES must be 60-1440' : '';
+              const env = setting === undefined ? {} : { STALE_QUEUED_MINUTES: setting };
+              assert.deepEqual(wake(enabled, [[history, latest(61)], [active[0], stuck]], env), [0, `${skip}${off}`], `setting ${setting}`);
+            }
+            assert.deepEqual(wake(enabled, [[history, latest(61)], [active[0], stuck]], { STALE_QUEUED_MINUTES: '121' }), [0, skip]);
+            assert.deepEqual(wake(enabled, [[history, latest(61)], [active[0], stuck], jobs(41, 1)], { STALE_QUEUED_MINUTES: '60' }), [0, skip]);
+            for (const setting of ['60', '120']) {
+              assert.deepEqual(wake(enabled, [[history, latest(61)], [active[0], stuck], jobs(41, 0), ...rest], { STALE_QUEUED_MINUTES: setting }),
+                [0, `${accepted}; default-branch run 42, status=completed, age=3660s${ignored}`]);
+            }
+            const newest = runs(run(41, 'queued', 120));
+            assert.deepEqual(wake(enabled, [[history, newest], jobs(41, 0), [active[0], newest], ...active.slice(1).map(args => [args, runs()]),
+              [history, newest], [dispatch, 'fixture dispatch response']], { STALE_QUEUED_MINUTES: '60' }),
+              [0, `${accepted}; default-branch run 41, status=queued, age=7200s${ignored}`]);
+            assert.deepEqual(wake(enabled, [[history, latest(61)], [active[0], stuck], jobs(41, 'x')], { STALE_QUEUED_MINUTES: '60' }),
+              [1, 'Promotion wake: undetermined: could not read jobs of queued run 41; default-branch run 42, status=completed, age=3660s']);
           });
 
           test('a cron run queued during the active-run checks prevents dispatch', () => {
