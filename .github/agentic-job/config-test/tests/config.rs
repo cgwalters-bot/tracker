@@ -1657,19 +1657,14 @@ fn agentic_job_policy_checks_dispatch_bases_and_issue_repositories() {
     }
 }
 
-// A staged implement issue in tracker for an issues-off midstream fork such as
-// the examples (tracker#33, tracker#2047). Bounds selection ignores the issue
-// source, so such a run gets midstream.toml. To stay offline, without the
-// live metadata its org rule needs, this replays it with that rule replaced
-// by the exact fork it admits live; any change to the rule fails the
-// `has_line` below. The pinned checker admits an item repo by the same
-// `repos` match as the target, so tracker, a non-fork, stays refused as an
-// issue source until agentic-job admits one apart from the checkout and pull
-// request target. Flip that case, and the live one below, when it does.
+// Replay the old refusal with the two known midstream forks substituted for
+// their live metadata, then test the unmodified pilot bounds with v0.6.24.
 #[test]
-fn midstream_bounds_refuse_tracker_as_the_examples_issue_source() {
+fn staged_midstream_issue_source_is_only_for_the_examples() {
     const EXAMPLES: &str = "cgwalters-forge/rhel-bootc-examples";
     const TRACKER: &str = "cgwalters-forge/tracker";
+    const OSTREE: &str = "cgwalters-forge/ostree";
+    const OUTPUTS: &str = "create_pull_request,noop,missing_tool,missing_data";
     if !agentic_job_installed() {
         return;
     }
@@ -1677,42 +1672,55 @@ fn midstream_bounds_refuse_tracker_as_the_examples_issue_source() {
     let shipped = read("midstream.toml");
     assert!(has_line(&shipped, rule), "the fixture replaces midstream.toml's one repository rule");
     let bounds = temp_path("midstream.toml");
-    std::fs::write(&bounds, replace_line(&shipped, rule, Some(&format!(r#"repos = ["{EXAMPLES}"]"#)))).unwrap();
-    let bounds = bounds.to_string_lossy().into_owned();
-    let compile = |repo: &str, source: &str| {
+    std::fs::write(&bounds, replace_line(&shipped, rule, Some(&format!(r#"repos = ["{EXAMPLES}", "{OSTREE}"]"#)))).unwrap();
+    let ordinary = bounds.to_str().unwrap();
+    let pilot = path_of("midstream-staged-issue.toml");
+    let compile = |bounds, repo, source, output, outputs, extra: &[&str]| {
         let clone_url = format!("https://github.com/{repo}");
         let mut args = vec![
-            "policy", "--allow", &bounds, "--repo", repo, "--clone-url", &clone_url, "--base", "main",
-            "--kind", "branch", "--outputs", "create_pull_request,noop,missing_tool,missing_data",
-            "--max-outputs", "3", "--output-repo", repo,
+            "policy", "--allow", bounds, "--repo", repo, "--clone-url", &clone_url, "--base", "main",
+            "--kind", "branch", "--outputs", outputs, "--max-outputs", "3", "--output-repo", output,
         ];
-        if !source.is_empty() {
-            args.extend(["--item-repo", source]);
-        }
+        args.extend(["--item-repo", source]);
+        args.extend(extra);
         agentic_job(&args)
     };
-    for source in ["", EXAMPLES] {
-        let result = compile(EXAMPLES, source);
-        assert!(result.status.success(), "{source:?}: {}", String::from_utf8_lossy(&result.stderr));
-        let policy: Value = serde_json::from_slice(&result.stdout).unwrap();
-        assert_eq!(policy["repo"], EXAMPLES);
-        let pull = &policy["safe_outputs"]["create_pull_request"];
-        assert_eq!(pull["draft"], true, "{source:?}");
-        assert_ne!(pull["ready_when_complete"], true, "{source:?}");
-    }
-    for (repo, source, reason) in [
-        (EXAMPLES, TRACKER, format!("item repo {TRACKER:?} is not within the bounds")),
-        (EXAMPLES, "other/tracker", r#"item repo "other/tracker" is not within the bounds"#.into()),
-        (EXAMPLES, "cgwalters-forge/agent-board", r#"item repo "cgwalters-forge/agent-board" is not within the bounds"#.into()),
-        (TRACKER, "", format!("repo {TRACKER:?} is not within the bounds")),
-        ("other/rhel-bootc-examples", TRACKER, r#"repo "other/rhel-bootc-examples" is not within the bounds"#.into()),
-    ] {
-        let result = compile(repo, source);
+    let refused = |result: Output, reason: &str| {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success(), "{repo} {source:?}");
+        assert!(!result.status.success(), "expected refusal: {reason}");
         assert!(result.stdout.is_empty(), "refusal releases no policy");
-        assert!(stderr.contains(&reason), "{repo} {source:?}: {stderr}");
+        assert!(stderr.contains(reason), "wanted {reason}: {stderr}");
+    };
+    let admitted = |result: Output| {
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let normal = admitted(compile(ordinary, EXAMPLES, EXAMPLES, EXAMPLES, OUTPUTS, &[]));
+    let staged = admitted(compile(&pilot, EXAMPLES, TRACKER, EXAMPLES, OUTPUTS, &[]));
+    assert_eq!(staged["repo"], EXAMPLES);
+    assert_eq!(staged["clone_url"], format!("https://github.com/{EXAMPLES}"));
+    assert_eq!(staged["safe_outputs"]["create_pull_request"], normal["safe_outputs"]["create_pull_request"]);
+    assert_eq!(staged["safe_outputs"]["create_pull_request"]["draft"], true);
+    assert_eq!(staged["safe_outputs"]["own_branch_repos"], json!([[EXAMPLES]]));
+    assert!(staged["safe_outputs"].get("push_to_pull_request_branch").is_none());
+    check_midstream_paths(&staged, EXAMPLES, "create_pull_request", &"0".repeat(40), true, false);
+
+    for repo in [EXAMPLES, OSTREE] {
+        refused(compile(ordinary, repo, TRACKER, repo, OUTPUTS, &[]),
+            &format!("item repo {TRACKER:?} is not within the bounds"));
     }
+    for source in ["other/tracker", "cgwalters-forge/agent-board", OSTREE] {
+        refused(compile(&pilot, EXAMPLES, source, EXAMPLES, OUTPUTS, &[]),
+            &format!("item repo {source:?} is not within the bounds"));
+    }
+    for repo in [TRACKER, OSTREE, "other/rhel-bootc-examples"] {
+        refused(compile(&pilot, repo, TRACKER, repo, OUTPUTS, &[]),
+            &format!("repo {repo:?} is not within the bounds"));
+    }
+    refused(compile(&pilot, EXAMPLES, TRACKER, TRACKER, OUTPUTS, &[]), "applies to");
+    refused(compile(&pilot, EXAMPLES, TRACKER, EXAMPLES, "push_to_pull_request_branch",
+        &["--pull-request", "7", "--head", &"a".repeat(40)]), "push_to_pull_request_branch");
+    std::fs::remove_file(bounds).unwrap();
 }
 
 #[test]
@@ -1925,6 +1933,7 @@ fn general_bounds_keep_the_byte_limit_and_a_high_file_ceiling() {
         "fix.toml",
         "midstream.toml",
         "midstream-fix.toml",
+        "midstream-staged-issue.toml",
         "recovery.toml",
         "session.toml",
         "implement-secondary.toml",
@@ -2400,7 +2409,7 @@ fn agentic_job_policy_limits_midstream_workflow_edits_to_the_admitted_fork() {
         assert_ne!(bound["ready_when_complete"], true, "{repo} {file}");
         check_midstream_paths(&policy, &repo, kind, &head, exempt, false);
     }
-    // The live counterpart of midstream_bounds_refuse_tracker_as_the_examples_issue_source.
+    // The ordinary live bounds still refuse tracker outside the staged pilot.
     let file_path = path_of("midstream.toml");
     let refused = agentic_job(&["policy", "--allow", &file_path, "--repo", "cgwalters-forge/rhel-bootc-examples",
         "--clone-url", "https://github.com/cgwalters-forge/rhel-bootc-examples", "--kind", "branch",
@@ -2440,7 +2449,8 @@ fn check_midstream_paths(policy: &Value, repo: &str, kind: &str, head: &str, wor
         let result = check();
         let accepted = path == "src/test.txt" || (workflows && path == ".github/workflows/test.yml");
         assert_eq!(result.status.success(), accepted, "{repo} {kind} {path}: {}\n{}", String::from_utf8_lossy(&result.stderr), String::from_utf8_lossy(&result.stdout));
-        if repo == "cgwalters-forge/ostree" && path == "src/test.txt" && kind == "create_pull_request" {
+        if ["cgwalters-forge/ostree", "cgwalters-forge/rhel-bootc-examples"].contains(&repo)
+            && path == "src/test.txt" && kind == "create_pull_request" {
             // The collector accepts the boolean, but check must refuse an
             // explicit attempt to publish the same valid patch outside draft.
             let mut ready = item.clone();
@@ -2449,6 +2459,12 @@ fn check_midstream_paths(policy: &Value, repo: &str, kind: &str, head: &str, wor
             let result = check();
             let stderr = String::from_utf8_lossy(&result.stderr);
             assert!(!result.status.success() && stderr.contains("not a draft"), "{stderr}");
+            let mut redirected = item.clone();
+            redirected["repo"] = json!("cgwalters-forge/tracker");
+            collect(&redirected);
+            let result = check();
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(!result.status.success() && stderr.contains("which is not the policy's"), "{stderr}");
             collect(&item);
         }
     }
@@ -2999,12 +3015,14 @@ fn the_midstream_bounds_are_the_others_without_ready_when_complete_and_dispatch_
         .map(|line| format!("      {line}"))
     );
     assert!(dispatch.contains("          MIDSTREAM: ${{ steps.target.outputs.midstream }}\n"));
+    assert!(dispatch.contains("          STAGED_ISSUE: ${{ inputs.kind == 'implement' && inputs.repo == 'cgwalters-forge/rhel-bootc-examples' && inputs.issue_repo == 'cgwalters-forge/tracker' }}\n"));
+    assert!(dispatch.contains("          STAGED_ISSUE: ${{ steps.target.outputs.staged-issue }}\n"));
     // The decision on each repository's metadata as GitHub returns it, which
     // a stub gh prints: midstream exactly where midstream.toml's rule admits.
     let stub = temp_path("gh");
     std::fs::create_dir_all(&stub).unwrap();
     let gh = stub.join("gh");
-    std::fs::write(&gh, "#!/bin/sh\n[ \"$*\" = \"api repos/$REPO\" ] && [ -z \"$GH_FAIL\" ] && printf '%s' \"$GH_FIXTURE\"\n").unwrap();
+    std::fs::write(&gh, "#!/bin/sh\n[ -z \"$GH_FAIL\" ] || exit 1\ncase \"$*\" in\n  \"api repos/$REPO\") printf '%s' \"$GH_FIXTURE\" ;;\n  \"api repos/$REPO/properties/values\") printf '%s' \"$GH_PROPERTIES\" ;;\n  *) exit 1 ;;\nesac\n").unwrap();
     std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", stub.display(), std::env::var("PATH").unwrap());
     let read_target = step_script("Read the target's metadata");
@@ -3032,6 +3050,26 @@ fn the_midstream_bounds_are_the_others_without_ready_when_complete_and_dispatch_
         assert!(decide("cgwalters-forge/bootc", fixture, fail).is_err(), "{fixture} {fail}");
     }
     let step = step_script("Resolve the bounds");
+    let examples = "cgwalters-forge/rhel-bootc-examples";
+    let fixture = json!({"full_name": examples, "fork": true, "topics": ["bot-midstream"],
+        "archived": false, "private": false, "owner": {"login": "cgwalters-forge", "type": "Organization"},
+        "parent": {"full_name": "upstream/rhel-bootc-examples"}});
+    let origin = json!([{"property_name": "origin", "value": "fork"}]);
+    let staged = |fixture: &Value, properties: &Value| run_step(&read_target, &[
+        ("REPO", examples), ("GH_FIXTURE", &fixture.to_string()), ("GH_PROPERTIES", &properties.to_string()),
+        ("STAGED_ISSUE", "true"), ("PATH", &path),
+    ]);
+    assert_eq!(decide(examples, &fixture, ""), Ok("midstream=true\n".into()));
+    let selected = staged(&fixture, &origin).unwrap();
+    let flag = selected.lines().find_map(|line| line.strip_prefix("staged-issue=")).unwrap();
+    assert_eq!(run_step(&step, &[("KIND", "implement"), ("MIDSTREAM", "true"), ("STAGED_ISSUE", flag)]),
+        Ok("allow=.github/agentic-job/midstream-staged-issue.toml\nfix-allow=.github/agentic-job/midstream-fix.toml\n".into()));
+    for (key, value) in [("topics", json!([])), ("archived", json!(true)), ("private", json!(true)), ("parent", Value::Null)] {
+        let mut invalid = fixture.clone();
+        invalid[key] = value;
+        assert!(staged(&invalid, &origin).is_err(), "invalid {key}");
+    }
+    assert!(staged(&fixture, &json!([])).is_err(), "missing origin");
     let ostree = known("cgwalters-forge/ostree");
     let mut without_topic = metadata(ostree);
     without_topic["topics"] = json!([]);

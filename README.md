@@ -568,6 +568,13 @@ fork the topic admits it for implement; a fix there also needs its name in
 cgwalters-review skips drafts, so a midstream pull request gets no automatic
 review; `/review` still works.
 
+For the issues-off `rhel-bootc-examples` pilot, an implement dispatch can
+explicitly set `issue_repo` to `cgwalters-forge/tracker` and use the staged
+issue's number. The caller checks that the target is still a public, active
+midstream fork with `origin=fork`. The pilot bounds admit tracker only for
+issue context and status; the checkout and draft PR stay on the examples
+fork. Omitting `issue_repo` does not select the pilot.
+
 ### Midstream promotion
 
 `.github/workflows/promote.yml` runs standalone `agent-board promote --config

@@ -381,16 +381,31 @@ jobs:
         env:
           REPO: ${{ inputs.repo }}
           GH_TOKEN: ${{ github.token }}
+          # A dispatch naming another fork or profile must not borrow the
+          # tracker issue-source grant. Omitting issue_repo keeps it off.
+          STAGED_ISSUE: ${{ inputs.kind == 'implement' && inputs.repo == 'cgwalters-forge/rhel-bootc-examples' && inputs.issue_repo == 'cgwalters-forge/tracker' }}
         run: |
           target=$(gh api "repos/${REPO}")
           TARGET=$target python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os, tomllib
+          import json, os, re, subprocess, tomllib
           rules = tomllib.load(open('.github/agentic-job/midstream.toml', 'rb'))['repos']
           target = json.loads(os.environ['TARGET'])
           if target['full_name'].lower() != os.environ['REPO'].lower():
               raise SystemExit(f"metadata names {target['full_name']}, not {os.environ['REPO']}")
           midstream = any(target['owner']['login'].lower() == rule['org'].lower() and target['fork'] is rule['forks']
                           and set(rule['topics']) <= set(target['topics']) for rule in rules)
+          if os.environ.get('STAGED_ISSUE') == 'true':
+              # The pilot's exact-name bounds do not check the live fork rule.
+              # Refuse rather than retain the grant if the target leaves it.
+              if not (midstream and target['owner']['type'] == 'Organization'
+                      and target['archived'] is False and target['private'] is False
+                      and re.fullmatch(r'[\w][\w.-]*/[\w][\w.-]*', (target.get('parent') or {}).get('full_name', ''), re.ASCII)):
+                  raise SystemExit('staged issue target is not an active public midstream fork')
+              properties = json.loads(subprocess.check_output(
+                  ['gh', 'api', f"repos/{os.environ['REPO']}/properties/values"], timeout=20))
+              if not isinstance(properties, list) or not any(p['property_name'] == 'origin' and p['value'] == 'fork' for p in properties):
+                  raise SystemExit('staged issue target lacks origin=fork')
+              print('staged-issue=true')
           print(f'midstream={str(midstream).lower()}')
           PY
       # PR recovery (pass.json's pr.agentRecovery) gets recovery.toml, which
@@ -401,6 +416,7 @@ jobs:
           KIND: ${{ inputs.kind }}
           PULL: ${{ steps.item.outputs.pull }}
           MIDSTREAM: ${{ steps.target.outputs.midstream }}
+          STAGED_ISSUE: ${{ steps.target.outputs.staged-issue }}
           REPO: ${{ inputs.repo }}
           # Threat: an injected task turning on cross-repository publication.
           # Only trusted caller settings opt in; unset is off, never an input.
@@ -415,6 +431,9 @@ jobs:
             session) allow=$dir/session.toml ;;
             *) allow=$dir/dispatch.toml; [[ $MIDSTREAM == true ]] && allow=$dir/midstream.toml ;;
           esac
+          if [[ $KIND == implement && $MIDSTREAM == true && ${STAGED_ISSUE:-} == true ]]; then
+            allow=$dir/midstream-staged-issue.toml
+          fi
           if [[ "$KIND" == implement && "${SECONDARY:-}" == enabled && "${REPO,,}" != cgwalters-forge/misctool && "$allow" == "$dir/dispatch.toml" ]]; then
             allow=$dir/implement-secondary.toml
           fi
