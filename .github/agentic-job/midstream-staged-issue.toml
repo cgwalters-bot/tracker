@@ -1,0 +1,23 @@
+# Selected by dispatch.yml only for the explicit examples implement pilot.
+# Keep the source out of repos: issue context and status must not confer
+# checkout, push or PR-target authority. The caller checks live fork metadata
+# before choosing these exact-name bounds.
+hosts = ["github.com"]
+repos = ["cgwalters-forge/rhel-bootc-examples"]
+item_sources = ["cgwalters-forge/tracker"]
+bases = ["main"]
+max_outputs = 3
+max_patch_bytes = 10485760
+max_patch_files = 10000
+protected = [".github/agentic-job/runner-profiles.json"]
+
+[github.outputs]
+own-branch-repos = ["cgwalters-forge/rhel-bootc-examples"]
+create_pull_request = { max = 1 }
+noop = { max = 1 }
+missing_tool = { max = 1 }
+missing_data = { max = 1 }
+
+[unprotected_files]
+repos = ["cgwalters-forge/rhel-bootc-examples"]
+dot_folders = [".github"]
