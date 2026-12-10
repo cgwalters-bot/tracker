@@ -108,6 +108,60 @@ match workflow, phase and pool, but don't test the late window. The OpenAI
 implement job outlasted the triage loss on the same workflow and pool, but
 ran a different phase. Neither comparison establishes recovery.
 
+## Dec 7 follow-up and Dec 10 recurrence
+
+The Dec 7 rows verify the three cases in the [Dec 7 follow-up](https://github.com/cgwalters-forge/tracker/issues/2056#issuecomment-7497672077)
+against the Actions records. In both tables below, runners are in the
+`GitHub Actions` group with the `ubuntu-26.04` label; runner numbers are
+the suffixes of their names. Elapsed times are minutes and seconds.
+
+| Run / agent job | Attempt | Runner | Workflow / phase | Pool | Annotation category | Job elapsed | Run step to job end | Surviving evidence |
+|---|---|---|---|---|---|---|---|---|
+| Dec 7 [47728069007](https://github.com/cgwalters-forge/tracker/actions/runs/47728069007/job/146332589210) | 1 | 1000412158 | dispatch / triage | Astra | `runner-lost` | 48:01 | 47:28 | Policy artifact only |
+| Dec 7 [47782419517](https://github.com/cgwalters-forge/tracker/actions/runs/47782419517/job/146506839331) | 1 | 1000413870 | dispatch / fix | OpenAI | `runner-lost` | 93:03 | 92:30 | Policy artifact only |
+| Dec 7 [47798265617](https://github.com/cgwalters-forge/tracker/actions/runs/47798265617/job/146560222584) | 1 | 1000414126 | dispatch / session | OpenAI | `runner-lost` | 49:01 | 48:22 | Policy artifact only |
+| Dec 10 [48454353099](https://github.com/cgwalters-forge/tracker/actions/runs/48454353099/job/148840652522) | 1 | 1000421313 | dispatch / session | OpenAI | `runner-lost` | 48:00 | 47:29 | Policy, task and binary artifacts |
+
+All four kept job and step metadata and GitHub's lost-communication
+annotation. The setup script was the last step to finish; the Run step
+started without a recorded completion and no post step started. All four
+agent logs returned 404, and none kept `agent-run`, `agent-transcript` or
+`safe-outputs`. The Astra triage loss is outside the original pool, and the
+OpenAI fix loss is well past the earlier job-end band. The elapsed times
+don't establish when the runner disconnected, whether it hit a timeout, or
+why it was lost.
+
+### Successful comparisons
+
+Start with [48197551459](https://github.com/cgwalters-forge/tracker/actions/runs/48197551459/job/147943673898):
+it succeeded on the same work item, workflow, phase and pool as the Dec 10
+loss, with the same wrapper and policy revisions. Its job and Run step
+were 39:50 and 39:59 shorter, respectively, so it doesn't test the late
+window.
+
+The search covered dispatch runs **created from 2026-12-07 00:00:00 through
+2026-12-10 09:00:00 UTC**. The Actions API listed 300 runs; their titles
+identified 23 OpenAI sessions, 52 OpenAI fixes and 9 Astra triages. Checking
+the latest listed attempt's agent job and Run step gave 20, 45 and 8
+successes respectively. None lasted as long on both measures as its
+corresponding loss, including the shorter Dec 10 session loss. The search
+did not cover older attempts of rerun workflows, runs created outside the
+window, or other workflows, phases or pools. The comparison is not a
+measured recovery window.
+
+| Run / agent job | Attempt | Runner | Workflow / phase | Pool | Job elapsed | Run step elapsed | Why shown |
+|---|---|---|---|---|---|---|---|
+| [48197551459](https://github.com/cgwalters-forge/tracker/actions/runs/48197551459/job/147943673898) | 1 | 1000420059 | dispatch / session | OpenAI | 8:10 | 7:30 | Same item as Dec 10 |
+| [47845806646](https://github.com/cgwalters-forge/tracker/actions/runs/47845806646/job/146724652053) | 1 | 1000415132 | dispatch / session | OpenAI | 15:14 | 14:37 | Longest session Run step |
+| [47775620797](https://github.com/cgwalters-forge/tracker/actions/runs/47775620797/job/146484017910) | 1 | 1000413719 | dispatch / fix | OpenAI | 63:33 | 62:36 | Longest fix Run step |
+| [48016561538](https://github.com/cgwalters-forge/tracker/actions/runs/48016561538/job/147309223553) | 1 | 1000417984 | dispatch / triage | Astra | 4:28 | 3:36 | Longest Astra triage Run step |
+| [47978956451](https://github.com/cgwalters-forge/tracker/actions/runs/47978956451/job/147185883480) | 1 | 1000417277 | dispatch / fix | OpenAI | 44:16 | 42:45 | Sampler present; step past minute 40 |
+| [47854118053](https://github.com/cgwalters-forge/tracker/actions/runs/47854118053/job/146754522639) | 1 | 1000415222 | dispatch / fix | OpenAI | 41:41 | 40:36 | Sampler present; step past minute 40 |
+
+These jobs succeeded with warning annotations only. All six kept a readable
+agent log and all three handback artifacts, as well as policy, checked
+outputs and applied artifacts.
+
 ## Comparing the next loss
 
 Use naturally occurring runs; don't start or rerun workloads to get a control.
@@ -143,3 +197,28 @@ packs them into the transcript if the run hands back. It does not upload
 live sample artifacts. Neither loss left a log or transcript to check for
 samples. Work on retaining evidence remains in the
 [existing PR](https://github.com/cgwalters-forge/agentic-job/pull/5450).
+
+### Dec 7 and Dec 10 deployment and activation
+
+Actions' resolved reusable-workflow records identify the wrapper and policy
+revisions below. At each revision the policy outputs its workflow SHA as
+the source SHA, and the wrapper checks out and runs that source. The three
+Dec 7 losses ran before the [sampler commit](https://github.com/cgwalters-forge/agentic-job/commit/40c67dfc22ec2a94f2a7e57bca20b874ac2ac999)
+reached the deployed source, even though it had already landed upstream.
+
+| Runs | Resolved Actions wrapper | Resolved agentic-job source | Sampler in source |
+|---|---|---|---|
+| Three Dec 7 losses, `47845806646`, `47775620797` | [`81c8446f6bf9`](https://github.com/cgwalters-forge/actions/commit/81c8446f6bf9ea56d64582764a30bd5cce5741ce) | [`cc95cd667064`](https://github.com/cgwalters-forge/agentic-job/commit/cc95cd66706489618c19568a12f7e991520efe02) | No |
+| `48016561538`, `47978956451`, `47854118053` | [`6a8a242e04d4`](https://github.com/cgwalters-forge/actions/commit/6a8a242e04d4e4d4329716e16c6e1319e773e376) | [`ce21ddb3af81`](https://github.com/cgwalters-forge/agentic-job/commit/ce21ddb3af81f0b1b77bfbd347311aee867be2e2) | Yes |
+| Dec 10 loss and `48197551459` | [`078f8ac26801`](https://github.com/cgwalters-forge/actions/commit/078f8ac268019a6801dbbd5de45f131f7f0a070d) | [`597ef5d517f7`](https://github.com/cgwalters-forge/agentic-job/commit/597ef5d517f7141584dad949e29ca3b35b82b212) | Yes |
+
+The Dec 10 loss kept neither a log nor a transcript, so activation is
+unknown even though the sampler was present. A read-only marker check of
+the six successful job logs found no documented `resources #N` marker.
+Of the successful comparisons with the sampler in source, only the two
+OpenAI fixes ran past minute 40. Neither retained a `resources.jsonl`
+member in its transcript. The shorter OpenAI session and Astra triage
+checks couldn't exercise the late marker. Effective activation remains
+unknown for all four successes with the sampler in source: marker absence
+does not establish the effective setting, and a successful handback does
+not show what evidence a lost runner would have retained.
