@@ -487,40 +487,13 @@ human action without pushing. If its trusted hand-back brief grants
 `noop` either way, since agentic-job v0.6.16 does not count a comment alone
 as a fix hand-back. The unchanged head stops the fix rounds.
 
-Text-only fixes ([#1846](https://github.com/cgwalters-forge/tracker/issues/1846))
-would let a run correct stale descriptions after earlier fixes narrowed the
-diff, as in agentic-job [#4302](https://github.com/cgwalters-forge/agentic-job/pull/4302),
-[#4399](https://github.com/cgwalters-forge/agentic-job/pull/4399) and
-[#4506](https://github.com/cgwalters-forge/agentic-job/pull/4506), without a new head.
-They remain off in `fix.toml` and `midstream-fix.toml`. The [pinned wrapper's
-fix list](https://github.com/cgwalters-forge/actions/blob/81c8446f6bf9ea56d64582764a30bd5cce5741ce/.github/workflows/cgwalters-agentic-job.yml#L646)
-does not request `update_pull_request`. Adding the generic output to the list
-and bounds would let a misdirected run edit a sibling or human-authored PR:
-[check](https://github.com/cgwalters-forge/agentic-job/blob/2b937aaac81da06d8bff5f317e58df6ad7063e1e/crates/safe-outputs/src/check/mod.rs#L492-L513)
-does not compare its number to the fix PR, and [apply](https://github.com/cgwalters-forge/agentic-job/blob/2b937aaac81da06d8bff5f317e58df6ad7063e1e/.github/workflows/apply.yml#L563)
-uses `target: "*"`.
-
-The proposed opt-in is `github.outputs.push_to_pull_request_branch.allow_pr_text_update = true`
-in the selected fix bounds, absent by default. This is not a supported key
-yet. Agentic-job should derive the scoped `update_pull_request` from the push
-policy, reusing the output type and the configured `own_author` (even in
-listed repositories). Check should allow one title and/or body replacement,
-with no push, only at the policy's repository and PR number. Apply must use
-that checked target, not the wildcard handler. Refuse a closed PR, wrong
-author, moved head or changes to the title/body being replaced. Check and
-apply must reject newly introduced issue-closing directives, comparing the
-replacement against the trusted original text. Preserve
-reserved workflow markers from the trusted PR rather than accepting them
-from the agent. A read before GitHub's write can detect changes but cannot
-prevent a racing push or text edit. Keep both routes off unless the write can
-enforce the expected head and original text. Test the allowed edit and the
-scope, field, count, new closing directive and concurrent-change refusals
-before repinning and opting in. A text-only edit does not trigger the automatic
-review in `review.yml`. Before enabling this for poll-started fixes, test
-that poll distinguishes a trusted applied text update from a blocked fix at
-the same head, requests a fresh review of the edited text, and waits for a
-verdict bound to that title and body at that SHA. Neither apply success nor
-a verdict for the previous text at the same SHA can satisfy that gate.
+A fix run never edits its PR's title or body
+([#1846](https://github.com/cgwalters-forge/tracker/issues/1846)), as
+agentic-job [decided](https://github.com/cgwalters-forge/agentic-job/blob/2aa53b06d015c4aa19d876aba97e3d3c08dfc1c1/docs/safe-outputs.md#pull-request-title-and-body):
+GitHub's update takes no precondition on the current text. When only the
+text no longer matches the diff, the run leaves the head unchanged and
+recommends `narrow_text` with a reasoned `noop` giving the corrected text,
+and a person makes the edit.
 
 Leave `pr.holdMissingData` unset in the applying pass. The pinned board only
 recognizes the legacy failure annotation from the exact dispatch attempt on an

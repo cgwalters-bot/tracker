@@ -3309,7 +3309,7 @@ fn blocked_fixes_can_explain_themselves_without_a_push_or_extra_write_authority(
 }
 
 #[test]
-fn text_only_fixes_require_explicit_handback_permission() {
+fn text_only_fixes_hand_back_without_editing() {
     for file in ["fix.toml", "midstream-fix.toml"] {
         let bounds: toml::Table = toml::from_str(&read(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
         let outputs = bounds["github"]["outputs"].as_table().expect("GitHub outputs");
@@ -3318,15 +3318,14 @@ fn text_only_fixes_require_explicit_handback_permission() {
 
     let fix = profile("fix");
     for rule in [
-        "match the text to the diff at the pinned head",
+        "a person edits the text; never request `update_pull_request`",
         "Leave the working tree and pinned head unchanged",
-        "Only if the run's trusted hand-back brief explicitly allows `update_pull_request`",
-        "only the changed `title` and/or `body` as replacement text",
-        "leave reserved workflow markers to apply",
-        "Include no push",
-        "use the blocked-fix hand-back below and describe the needed text correction in the run report",
-        "do not edit through the forge API or manufacture a commit",
-        "record review passes and remaining findings in the run report, not in the pull request text",
+        "with action `narrow_text` and a reasoned `noop`",
+        "match the diff at the pinned head",
+        "the hidden markers at the end of the body stay as they are",
+        "Preserve source references",
+        "Do not add closing directives",
+        "Do not edit through the forge API or manufacture a commit",
     ] {
         assert!(fix.contains(rule), "{rule}");
     }
