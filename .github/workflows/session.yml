@@ -20,7 +20,7 @@ permissions: {}
 # The reviewed agent-board commit that composes the session's task, the same
 # as supervisor.yml's, whose profile and settings it reads.
 env:
-  AGENT_BOARD_REV: 383cc1ee28690d47b909f398b01209b18e35ef88
+  AGENT_BOARD_REV: 2d6ee5c61947c05dde5b79a2812cd91326dcea20
 concurrency:
   group: operator-session
   cancel-in-progress: false
