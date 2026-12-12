@@ -467,6 +467,75 @@ jobs:
           }
           main().catch(error => { console.error(error); process.exitCode = 1; })
             .finally(() => fs.rmSync(temp, { recursive: true, force: true }));
+      # Offline: a fake podman, never a registry or the hosted runner. The
+      # pull limit drops to a second so the timeouts run for real.
+      - name: Test buildroot probe
+        shell: node {0}
+        run: |
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const { spawnSync } = require('node:child_process');
+          const probe = require(path.resolve('workflow/buildroot-probe.cjs'));
+          assert.match(probe.IMAGE, /^quay\.io\/coreos-assembler\/fcos-buildroot@sha256:[0-9a-f]{64}$/);
+          const toml = require('node:fs').readFileSync('.github/agentic-job/hosted.toml', 'utf8');
+          assert.doesNotMatch(toml, /buildroot-probe/, 'ordinary dispatch stays without the probe');
+          const fs = require('node:fs');
+          const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'tracker-probe-'));
+          // The real timeout(1) and spawn path, against a podman on PATH that
+          // logs its arguments and the PID of each process it leaves behind.
+          fs.writeFileSync(path.join(temp, 'podman'), [
+            '#!/bin/sh', 'echo "$*" >> "$PROBE_DIR/calls"',
+            'case "$1:$FAKE" in',
+            'image:*) [ "$FAKE" = runtime ]; exit $? ;;',
+            'pull:stubborn) trap "" TERM ;;',
+            'pull:pullfail) echo "manifest unknown" >&2; exit 125 ;;',
+            'pull:escaped) setsid sleep 3 & echo sha256:abc; exit 0 ;;',
+            'pull:*) [ "$FAKE" = timeout ] || { echo sha256:abc; exit 0; } ;;',
+            'run:runtime) echo "crun: executable file not found" >&2; exit 127 ;;',
+            'run:*) echo "RPM version 4.20.1"; exit 0 ;;',
+            'esac',
+            'echo "Copying blob" >&2; sleep 30 & echo $! >> "$PROBE_DIR/pids"; echo $$ >> "$PROBE_DIR/pids"; wait',
+          ].join('\n') + '\n', { mode: 0o755 });
+          Object.assign(process.env, { PROBE_DIR: temp, PATH: `${temp}:${process.env.PATH}` });
+          Object.assign(probe.LIMITS, { pull: 1, grace: 1 });
+          const alive = pid => { try { return !/\) Z /.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; } };
+          const run = async name => {
+            for (const file of ['calls', 'pids']) fs.writeFileSync(path.join(temp, file), '');
+            process.env.FAKE = name;
+            const lines = [];
+            await probe.probe(line => lines.push(line));
+            const read = file => fs.readFileSync(path.join(temp, file), 'utf8').split('\n').filter(Boolean);
+            return { lines, calls: read('calls'), left: read('pids').filter(alive) };
+          };
+          (async () => {
+            const success = await run('success');
+            assert.deepEqual(success.calls, [`image exists ${probe.IMAGE}`, `pull --quiet ${probe.IMAGE}`,
+              `run --rm --pull=never --network=none ${probe.IMAGE} rpm --version`]);
+            assert.equal(success.lines[0], `buildroot-probe image=${probe.IMAGE} cache=cold pull_limit_s=1 smoke_limit_s=60`);
+            assert.match(success.lines[1], /^buildroot-probe step=pull id=sha256:abc outcome=ok elapsed_s=\d+\.\d{3} exit=0$/);
+            assert.match(success.lines[2], /^buildroot-probe step=smoke version="RPM version 4\.20\.1" outcome=ok elapsed_s=\d+\.\d{3} exit=0$/);
+            for (const name of ['timeout', 'stubborn']) {
+              const timeout = await run(name);
+              assert.equal(timeout.calls.length, 2, 'no smoke test after a failed pull');
+              // TERM ends the plain hang after 1 s; one that ignores it gets KILL after 2 s.
+              const [signal, seconds] = name === 'timeout' ? ['SIGTERM', 1] : ['SIGKILL', 2];
+              assert.match(timeout.lines[1], new RegExp(`^buildroot-probe step=pull id=- outcome=timeout elapsed_s=${seconds}\\.\\d{3} exit=${signal} stderr="Copying blob"$`));
+              assert.equal(timeout.lines[2], 'buildroot-probe step=smoke outcome=skipped reason=pull-timeout');
+              assert.deepEqual(timeout.left, [], `${name}: the whole process group is gone`);
+            }
+            // A process outside the group holding the pipes is no timeout of podman's.
+            assert.match((await run('escaped')).lines[1], /^buildroot-probe step=pull id=sha256:abc outcome=ok elapsed_s=0\.\d{3} exit=0$/);
+            assert.match((await run('pullfail')).lines[1], /outcome=failed elapsed_s=\S+ exit=125 stderr="manifest unknown"$/);
+            const runtime = await run('runtime');
+            assert.match(runtime.lines[0], /cache=warm/);
+            assert.match(runtime.lines[2], /^buildroot-probe step=smoke version="" outcome=failed elapsed_s=\S+ exit=127 stderr="crun: executable file not found"$/);
+            // No podman on PATH at all: the runner's own must not pull.
+            const missing = spawnSync(process.execPath, ['workflow/buildroot-probe.cjs'], { encoding: 'utf8', env: { ...process.env, PATH: path.join(temp, 'none') } });
+            assert.equal(missing.status, 0, 'a diagnostic outcome never fails the setup step');
+            assert.match(missing.stdout, /cache=unknown[^]*step=pull id=- outcome=error .* exit=ENOENT [^]*reason=pull-error/);
+            console.log('ok buildroot probe opt-in, success, pull timeout and kill, pull and runtime failure, missing podman');
+          })().catch(error => { console.error(error); process.exitCode = 1; })
+            .finally(() => fs.rmSync(temp, { recursive: true, force: true }));
       - name: Test scheduled pass restart
         shell: node {0}
         run: |
@@ -3639,6 +3708,8 @@ jobs:
   # least as many lines as it adds. Renames count as an add and a delete.
   # #1446 explicitly requests one standalone diagnostic script: only that
   # exact path is excepted, not new application/deployment scripts generally.
+  # The #1600 buildroot probe is a setup script, so a file: also excepted.
+  # Delete both once the acceptance run in docs/buildroot-probe.md is recorded.
   shrink:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -3652,13 +3723,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           added=$(git diff --no-renames --diff-filter=A --name-only "$BASE" HEAD |
-            grep -vE '^workflow/soak\.cjs$|^\.github/workflows/[^/]+\.ya?ml$|\.(json|toml|md)$|^(LICENSE(-[A-Z]+)?|COPYING)$|^\.github/agentic-job/config-test/(tests/config\.rs|Cargo\.lock)$' || true)
+            grep -vE '^workflow/(soak|buildroot-probe)\.cjs$|^\.github/workflows/[^/]+\.ya?ml$|\.(json|toml|md)$|^(LICENSE(-[A-Z]+)?|COPYING)$|^\.github/agentic-job/config-test/(tests/config\.rs|Cargo\.lock)$' || true)
           if [ -n "$added" ]; then
             awk '{ print "::error::adds a script file: " $0 }' <<< "$added"
             exit 1
           fi
           growth=$(git diff --no-renames --numstat "$BASE" HEAD |
-            awk -F'\t' '$3 != "workflow/soak.cjs" && ($3 ~ /\.(cjs|sh)$/ || $3 == "Justfile") { n += $1 - $2 } END { print n + 0 }')
+            awk -F'\t' '$3 !~ /^workflow\/(soak|buildroot-probe)\.cjs$/ && ($3 ~ /\.(cjs|sh)$/ || $3 == "Justfile") { n += $1 - $2 } END { print n + 0 }')
           echo "net lines added to .cjs and .sh files and the Justfile: $growth"
           if [ "$growth" -gt 0 ]; then
             echo "::error::grows the .cjs and .sh files and the Justfile by $growth lines; delete at least as many as you add"

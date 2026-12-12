@@ -1745,6 +1745,17 @@ fn acp_experiment_is_hosted_and_a_child_agent_and_hosted_has_none() {
     assert_eq!(pools()["mistral"]["model"], "zai-glm-5-3");
 }
 
+// The diagnostic's only difference from an ordinary run is its setup script
+// (#1600): no other host, egress, package or commit setting.
+#[test]
+fn buildroot_probe_is_hosted_and_a_setup_script() {
+    let body = |text: &str| text[text.find("[sandbox]\n").expect("a [sandbox] table")..].to_owned();
+    let hosted = body(&read("hosted.toml"));
+    let script = "[setup]\nscript = \"workflow/buildroot-probe.cjs\"\n";
+    assert_eq!(body(&read("buildroot-probe.toml")), hosted.replacen("[setup]\n", script, 1));
+    assert!(!hosted.contains("script ="));
+}
+
 // A Rust target's run gets the distribution's rustfmt and clippy with cargo
 // (agentic-job 2159c17); acp-experiment.toml's copy is held to hosted.toml above.
 #[test]
@@ -1799,13 +1810,14 @@ fn dispatch_passes_the_run_only_a_configuration_from_its_closed_set() {
     );
     assert!(has_lines(
         &dispatch,
-        &["        type: choice", "        options: [hosted, acp-experiment]", "        default: hosted"]
+        &["        type: choice", "        options: [hosted, acp-experiment, buildroot-probe]", "        default: hosted"]
     ));
     let step = step_script("Resolve the runner configuration");
     let resolve = |config: &str| run_step(&step, &[("CONFIG", config)]).ok();
     // A normal dispatch leaves the wrapper its default, hosted.toml.
     assert_eq!(resolve("hosted").as_deref(), Some("config=\n"));
     assert_eq!(resolve("acp-experiment").as_deref(), Some("config=.github/agentic-job/acp-experiment.toml\n"));
+    assert_eq!(resolve("buildroot-probe").as_deref(), Some("config=.github/agentic-job/buildroot-probe.toml\n"));
     for config in ["", "dispatch.toml", ".github/agentic-job/dispatch.toml", "hosted acp-experiment"] {
         assert_eq!(resolve(config), None, "{config}");
     }
