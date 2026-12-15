@@ -22,7 +22,7 @@ concurrency:
 
 # Reviewed agent-board commit; move it with the other workflows' pins.
 env:
-  AGENT_BOARD_REV: 2ae0c7ec7f8f341da758cbf9d27cd1a9742f100a
+  AGENT_BOARD_REV: 1d1b56a93e437ed858dfb29d4324b5dc20f96dd0
 
 jobs:
   post:
