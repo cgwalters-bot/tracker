@@ -442,6 +442,43 @@ jobs:
           fix=$dir/fix.toml
           [[ $MIDSTREAM == true ]] && fix=$dir/midstream-fix.toml
           printf 'allow=%s\nfix-allow=%s\n' "$allow" "$fix" >> "$GITHUB_OUTPUT"
+          if [[ $KIND == fix ]]; then
+            python3 - "$fix" <<'PY' >> "$GITHUB_OUTPUT"
+          import sys, tomllib
+          try:
+              with open(sys.argv[1], 'rb') as f:
+                  repos = tomllib.load(f).get('repos')
+              if isinstance(repos, list) and any(isinstance(entry, dict) for entry in repos):
+                  print('fix-repo-rules=true')
+          except (OSError, ValueError):
+              pass  # Unreadable bounds cannot opt in to comments.
+          PY
+          fi
+      # Only rule-bearing bounds need the wrapper's evaluator. Failure to
+      # obtain it does not affect the wrapper's independent push decision.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: fix-policy-source
+        if: steps.bounds.outputs.fix-repo-rules == 'true' && startsWith(inputs.repo, 'cgwalters-forge/')
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          repository: cgwalters-forge/agentic-job
+          ref: 597ef5d517f7141584dad949e29ca3b35b82b212 # same v0.6.24 as CI and the run wrapper
+          path: _dispatch-policy
+          persist-credentials: false
+      - name: Install the pinned fix comment evaluator
+        id: fix-policy
+        if: steps.fix-policy-source.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_REPOSITORY: cgwalters-forge/agentic-job
+          # Select the tagged release verifier, still bound to the checkout SHA.
+          WORKFLOW_IDENTITY: '{"workflow_ref":"cgwalters-forge/agentic-job/.github/workflows/policy.yml@refs/tags/v0.6.24"}'
+        run: |
+          WORKFLOW_SHA=$(git -C _dispatch-policy rev-parse HEAD)
+          export WORKFLOW_SHA
+          timeout --kill-after=5s 90s bash _dispatch-policy/secure-host/binary.sh get --out "$RUNNER_TEMP/fix-comment-policy-bin"
       # Comment publication is internal to cgwalters-forge, not the push
       # allowlist (in particular, D17 keeps bootc-dev fixes push-only).
       # The policy's own_author exception is not an author check for listed repos.
@@ -452,6 +489,7 @@ jobs:
           REPO: ${{ inputs.repo }}
           ITEM: ${{ inputs.item }}
           FIX_ALLOW: ${{ steps.bounds.outputs.fix-allow }}
+          POLICY_BIN: ${{ steps.fix-policy.outcome == 'success' && format('{0}/fix-comment-policy-bin/agentic-job', runner.temp) || '' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -463,11 +501,28 @@ jobs:
               repo, item = os.environ['REPO'].lower(), os.environ['ITEM']
               if not re.fullmatch(r'cgwalters-forge/[a-z0-9_.-]+', repo) or not re.fullmatch(r'[1-9][0-9]{0,9}', item):
                   return False
-              with open(os.environ['FIX_ALLOW'], 'rb') as f:
-                  bounds = tomllib.load(f)
-              if repo not in {name.lower() for name in bounds['repos']} or bounds['github']['outputs'].get('add_comment', {}).get('max') != 1:
-                  return False
               try:
+                  allow, evaluator = os.environ['FIX_ALLOW'], os.environ['POLICY_BIN']
+                  with open(allow, 'rb') as f:
+                      bounds = tomllib.load(f)
+                  cap = bounds['github']['outputs'].get('add_comment', {}).get('max')
+                  repos = bounds['repos']
+                  if type(cap) is not int or cap != 1 or not isinstance(repos, list):
+                      return False
+                  if all(isinstance(entry, str) for entry in repos):
+                      # Legacy globs are push-only; only exact names opt in.
+                      if repo not in {entry.lower() for entry in repos}:
+                          return False
+                  elif evaluator:
+                      # Validate the whole rule list, even for an exact entry.
+                      # No PR author or push request can supply membership via
+                      # own_author. Both fix files admit main for analysis.
+                      subprocess.run([evaluator, 'policy', '--allow', allow, '--repo', repo,
+                                      '--clone-url', f'https://github.com/{repo}', '--base', 'main', '--kind', 'analysis',
+                                      '--outputs', 'add_comment', '--max-outputs', '1'], check=True, timeout=20,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  else:
+                      return False
                   pull = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/pulls/{item}'], timeout=10))
                   return (str(pull['number']) == item and pull['state'] == 'open'
                           and pull['base']['repo']['full_name'].lower() == repo

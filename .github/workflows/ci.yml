@@ -78,8 +78,11 @@ jobs:
           const fs = require('node:fs');
           const { join } = require('node:path');
           const { tmpdir } = require('node:os');
-          const { execFileSync, spawnSync } = require('node:child_process');
+          const { execFile, execFileSync, spawnSync } = require('node:child_process');
+          const { createServer } = require('node:https');
+          const { promisify } = require('node:util');
           const { runInNewContext } = require('node:vm');
+          const exec = promisify(execFile);
           const workflow = fs.readFileSync('.github/workflows/dispatch.yml', 'utf8');
           const run = workflow.split('\n  run:\n')[1].split('\n  admission-receipt:\n')[0];
           const [, path, pin] = /uses: cgwalters-forge\/actions\/(\.github\/workflows\/cgwalters-agentic-job\.yml)@([a-f0-9]{40})/.exec(run);
@@ -105,40 +108,126 @@ jobs:
           const bot = 'cgwalters-bot', botId = 17814078, tracker = 'cgwalters-forge/tracker', pr = '7', branch = 'bot/offline';
           const head = 'a'.repeat(40), banner = 'Fix run report:';
           const bounds = name => `.github/agentic-job/${name}.toml`;
+          async function test() {
+          let server;
           try {
+            const fixBounds = fs.readFileSync(bounds('fix'), 'utf8');
+            const withRepos = (name, entries) => {
+              const allow = file(`${name}.toml`);
+              fs.writeFileSync(allow, fixBounds.replace(/^repos = .*$/m, `repos = [${entries}]`));
+              return allow;
+            };
             fs.writeFileSync(file('gh'), `#!${process.execPath}
           const assert = require('node:assert/strict');
           const { env, argv } = process;
           assert.deepEqual(argv.slice(2), ['api', 'repos/' + env.REPO.toLowerCase() + '/pulls/' + env.ITEM]);
           require('node:fs').writeFileSync(env.GITHUB_OUTPUT + '.lookup', '');
+          if (env.PULL_FAILURE === 'true') process.exit(1);
           process.stdout.write(env.FIXTURE);
           `, { mode: 0o700 });
-            function optIn(repo, allow, author, expectedLookup, { item = pr, number = 7, fullName = repo, state = 'open', id = author === bot ? botId : 1 } = {}) {
+            async function optIn(repo, allow, author, expectedLookup, { item = pr, number = 7, fullName = repo, state = 'open',
+              id = author === bot ? botId : 1, pullFailure = false, policyBin = 'agentic-job', api = {} } = {}) {
               fs.writeFileSync(file('output'), '');
               fs.rmSync(file('output.lookup'), { force: true });
-              const got = ok(spawnSync('bash', ['-eo', 'pipefail', '-c', step], { encoding: 'utf8', timeout: 10000,
-                env: { ...env, REPO: repo, ITEM: item, FIX_ALLOW: allow, GITHUB_OUTPUT: file('output'),
-                  FIXTURE: JSON.stringify({ number, state, base: { repo: { full_name: fullName } }, user: { login: author, id } }) } }));
-              assert.equal(got, '');
+              const { stdout } = await exec('bash', ['-eo', 'pipefail', '-c', step], { timeout: 35000,
+                env: { ...env, REPO: repo, ITEM: item, FIX_ALLOW: allow, GITHUB_OUTPUT: file('output'), POLICY_BIN: policyBin,
+                  GH_TOKEN: '', PULL_FAILURE: String(pullFailure), ...api,
+                  FIXTURE: JSON.stringify({ number, state, base: { repo: { full_name: fullName } }, user: { login: author, id } }) } });
+              assert.equal(stdout, '');
               assert.equal(fs.existsSync(file('output.lookup')), expectedLookup, repo);
               return fs.readFileSync(file('output'), 'utf8');
             }
             const noGrant = file('no-grant.toml');
-            fs.writeFileSync(noGrant, fs.readFileSync(bounds('fix'), 'utf8').replace('add_comment = { max = 1 }\n', ''));
-            assert.equal(optIn(tracker, noGrant, bot, false), 'enabled=false\n');
+            fs.writeFileSync(noGrant, fixBounds.replace('add_comment = { max = 1 }\n', ''));
+            assert.equal(await optIn(tracker, noGrant, bot, false), 'enabled=false\n');
+            const forkRule = '{org = "cgwalters-forge", forks = true, topics = ["bot-midstream"], properties = {origin = "fork"}}';
+            const mixed = withRepos('mixed', `"${tracker.toUpperCase()}", ${forkRule}`);
+            const select = /- name: Resolve the bounds[^]*?        run: \|\n((?: {10}.*\n|\n)+)/.exec(workflow)[1].replace(/^ {10}/gm, '');
+            fs.mkdirSync(file('.github/agentic-job'), { recursive: true });
+            for (const [allow, ruleBearing] of [[bounds('fix'), false], [mixed, true]]) {
+              fs.copyFileSync(allow, file(bounds('fix')));
+              fs.writeFileSync(file('output'), '');
+              ok(spawnSync('bash', ['-eo', 'pipefail', '-c', select], { cwd: temp, encoding: 'utf8', timeout: 10000,
+                env: { ...env, KIND: 'fix', MIDSTREAM: 'false', REPO: tracker, GITHUB_OUTPUT: file('output') } }));
+              assert.equal(fs.readFileSync(file('output'), 'utf8').includes('fix-repo-rules=true\n'), ruleBearing);
+            }
+            assert.equal(await optIn(tracker, mixed, bot, true), 'enabled=true\n');
+            assert.equal(await optIn(tracker, mixed, bot, false, { policyBin: '' }), 'enabled=false\n');
+            const fork = 'cgwalters-forge/ostree';
+            const repoPath = `/repos/${fork}`, propertyPath = `${repoPath}/properties/values`;
+            const calls = [];
+            let property;
+            // The release uses WebPKI roots, so build the same CLI with a
+            // fixture-only trust root. The policy, arguments and HTTPS client
+            // are otherwise unchanged. Never put this binary on PATH.
+            const openssl = (...args) => execFileSync('openssl', args, { stdio: 'ignore' });
+            openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=Policy Test CA',
+              '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', file('ca-key'), '-out', file('ca.pem'));
+            openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=127.0.0.1',
+              '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', file('key'), '-out', file('csr'));
+            openssl('x509', '-req', '-in', file('csr'), '-CA', file('ca.pem'), '-CAkey', file('ca-key'),
+              '-days', '1', '-copy_extensions', 'copy', '-out', file('cert'));
+            const source = process.env.FIX_COMMENT_POLICY_SOURCE || '_dispatch-policy';
+            const fixtureSource = file('policy-source');
+            execFileSync('git', ['-C', source, 'archive', '--format=tar', '-o', file('policy.tar'), 'HEAD']);
+            fs.mkdirSync(fixtureSource);
+            execFileSync('tar', ['-xf', file('policy.tar'), '-C', fixtureSource]);
+            const transport = join(fixtureSource, 'crates/agentic-job/src/policy/context.rs');
+            const transportCode = fs.readFileSync(transport, 'utf8');
+            const builder = '    ureq::Agent::config_builder()\n';
+            assert.equal(transportCode.split(builder).length, 2);
+            fs.writeFileSync(transport, transportCode.replace(builder, `${builder}
+                .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::new_with_certs(&[
+                    ureq::tls::Certificate::from_pem(&std::fs::read(std::env::var("FIXTURE_CA").unwrap()).unwrap()).unwrap().to_owned(),
+                ])).build())\n`));
+            const target = join(process.env.RUNNER_TEMP || temp, 'fix-comment-policy-target');
+            execFileSync('cargo', ['build', '--locked', '-p', 'agentic-job', '--bin', 'agentic-job', '--target-dir', target],
+              { cwd: fixtureSource, stdio: 'inherit' });
+            const policyBin = join(target, 'debug', 'agentic-job');
+            server = createServer({ key: fs.readFileSync(file('key')), cert: fs.readFileSync(file('cert')) }, (req, res) => {
+              calls.push([req.method, req.url]);
+              if (req.headers.authorization !== 'Bearer offline-fixture' || req.method !== 'GET') return res.writeHead(403).end();
+              if (req.url === repoPath) return res.end(JSON.stringify({ full_name: fork, archived: false, fork: true,
+                owner: { login: 'cgwalters-forge', type: 'Organization' }, parent: { full_name: 'ostreedev/ostree' }, topics: ['bot-midstream'] }));
+              if (req.url === propertyPath && property !== 'unreadable') {
+                return res.end(JSON.stringify([{ property_name: 'origin', value: property === 'matching' ? 'fork' : 'other' }]));
+              }
+              res.writeHead(404).end();
+            });
+            await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+            const api = { GITHUB_API_URL: `https://127.0.0.1:${server.address().port}`, GH_TOKEN: 'offline-fixture', FIXTURE_CA: file('ca.pem') };
+            for (const metadata of ['matching', 'nonmatching', 'unreadable']) {
+              property = metadata;
+              calls.length = 0;
+              const matching = metadata === 'matching';
+              assert.equal(await optIn(fork, mixed, bot, matching, { api, policyBin }), `enabled=${matching}\n`, metadata);
+              assert.deepEqual(calls, [['GET', repoPath], ['GET', propertyPath]], metadata);
+            }
+            // Real evaluator, no network: the fork rule cannot read metadata without a token.
+            assert.equal(await optIn(fork, mixed, bot, false), 'enabled=false\n');
+            for (const allow of [file('missing.toml'), withRepos('bad-toml', '{'),
+              withRepos('unknown-rule', `"${tracker}", {org = "cgwalters-forge", forks = false, unknown = true}`),
+              withRepos('glob', '"cgwalters-forge/*"'), withRepos('mixed-glob', `"cgwalters-forge/*", ${forkRule}`),
+              withRepos('other-org', '{org = "elsewhere", forks = false}')]) {
+              assert.equal(await optIn(tracker, allow, bot, false), 'enabled=false\n', allow);
+            }
+            assert.equal(await optIn(tracker, bounds('fix'), bot, true, { policyBin: '' }), 'enabled=true\n');
+            assert.equal(await optIn(fork, bounds('midstream-fix'), bot, true, { policyBin: '' }), 'enabled=true\n');
+            assert.equal(await optIn(tracker, bounds('fix'), bot, true, { pullFailure: true }), 'enabled=false\n');
             for (const override of [{ item: '7?x=1' }, { number: 8 }, { fullName: 'cgwalters-forge/actions' }, { state: 'closed' }, { id: 1 }]) {
-              assert.equal(optIn(tracker, bounds('fix'), bot, !override.item, override), 'enabled=false\n');
+              assert.equal(await optIn(tracker, bounds('fix'), bot, !override.item, override), 'enabled=false\n');
             }
             for (const [repo, name, author, lookup, enabled] of [
               [tracker, 'fix', bot, true, true],
               [tracker, 'fix', 'human', true, false],
+              ['cgwalters-forge/unlisted', 'fix', bot, false, false],
               ['cgwalters-forge/ostree', 'midstream-fix', bot, true, true],
               ['bootc-dev/bootc', 'fix', bot, false, false],
               ['bootc-dev/bootc', 'fix', 'human', false, false],
               ['ostreedev/ostree', 'fix', bot, false, false],
             ]) {
               const allow = bounds(name);
-              assert.equal(optIn(repo, allow, author, lookup), `enabled=${enabled}\n`, repo);
+              assert.equal(await optIn(repo, allow, author, lookup), `enabled=${enabled}\n`, repo);
               const inputs = { kind: 'fix', item: pr, 'fix-comment': enabled };
               const list = evaluate(policyOutputs, { inputs });
               const policy = JSON.parse(ok(cli('policy', '--allow', allow, '--repo', repo, '--output-repo', repo,
@@ -225,7 +314,12 @@ jobs:
                 }
               }
             }
-          } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+          } finally {
+            server?.close();
+            fs.rmSync(temp, { recursive: true, force: true });
+          }
+          }
+          test().catch(error => { console.error(error); process.exitCode = 1; });
       # Keep replay inline: deployment scripts and Justfile may only shrink.
       - name: Required offline dispatch admission replay
         shell: node {0}
