@@ -1095,11 +1095,10 @@ test-review-caller:
     assert.ok(!Object.hasOwn(pass.pr, 'reviewPools'), 'reviewPools is global across follow');
     assert.ok(!Object.hasOwn(pass.pr, 'reviewDispatchRepositories'), 'ordinary scheduling stays off');
     const expression = value => '$' + '{' + `{ ${value} }}`;
-    const job = name => new RegExp(`^  ${name}:\\n([^]*?)(?=^  [a-z][a-z-]*:|$(?![^]))`, 'm').exec(dispatch)?.[1];
+    const job = (name, text = dispatch) => new RegExp(`^  ${name}:\\n([^]*?)(?=^  [a-z][a-z-]*:|$(?![^]))`, 'm').exec(text)?.[1];
     for (const name of ['review-gate', 'review']) assert.ok(job(name).includes(`if: ${expression("inputs.kind == 'review'")}`));
     for (const name of ['profile', 'run']) assert.ok(job(name).includes(`if: ${expression("inputs.kind != 'review'")}`));
-    assert.match(job('review'), /^    needs: review-gate$/m);
-    assert.match(job('run'), /^    needs: profile$/m);
+    for (const [name, needs] of [['review', 'review-gate'], ['run', 'profile']]) assert.match(job(name), new RegExp(`^    needs: ${needs}$`, 'm'));
     const review = job('review');
     assert.match(review, /^    uses: cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job.yml@078f8ac268019a6801dbbd5de45f131f7f0a070d$/m);
     const withBlock = review.split('    with:\n')[1].split('    #')[0];
@@ -1115,7 +1114,7 @@ test-review-caller:
     for (const key of ['head', 'effort', 'config', 'issue_repo']) assert.ok(gateJob.includes(`${key.toUpperCase()}: ${expression(`inputs.${key}`)}`));
     const gateScript = /run: \|\n([^]*)/.exec(gateJob)[1].replace(/^          /gm, '');
     const head = 'a'.repeat(40);
-    const checkGate = extra => spawnSync('bash', ['-euo', 'pipefail', '-c', gateScript], { encoding: 'utf8',
+    const checkGate = (extra, script = gateScript) => spawnSync('bash', ['-euo', 'pipefail', '-c', script], { encoding: 'utf8',
       env: { PATH: process.env.PATH, ACTIVATION: 'enabled', HEAD: head, CONFIG: 'hosted', EFFORT: '', ...extra } });
     for (const activation of ['', 'true', 'disabled', 'Enabled']) {
       const got = checkGate({ ACTIVATION: activation, HEAD: '' });
@@ -1129,10 +1128,22 @@ test-review-caller:
     for (const extra of [{ EFFORT: 'heavy' }, { CONFIG: 'acp-experiment' }, { ISSUE_REPO: 'cgwalters-forge/agent-board' }]) assert.equal(checkGate(extra).status, 1, JSON.stringify(extra));
     // Evaluate actual Actions expressions: exact producer title and exclusive routes.
     const evaluate = (source, inputs) => runInNewContext(source, { inputs, format: (s, ...args) => s.replace(/\{(\d+)\}/g, (_, n) => args[n]) });
-    const title = inputs => /^run-name: (.*)$/m.exec(dispatch)[1].replace(/\$\{\{ (.*?) \}\}/g, (_, source) => evaluate(source, inputs));
+    const title = (inputs, text = dispatch) => /^run-name: (.*)$/m.exec(text)[1].replace(/\$\{\{ (.*?) \}\}/g, (_, source) => evaluate(source, inputs));
     const inputs = { kind: 'review', repo: 'cgwalters-forge/tracker', item: '42', head, pool: 'openai', config: 'hosted' };
     assert.equal(title(inputs), `review cgwalters-forge/tracker#42 ${head} (openai)`);
     assert.equal(title({ ...inputs, config: 'acp-experiment' }), title(inputs), 'review title never gains config suffix');
+    // docs/review-dispatch.md's caller: this review lane alone, the producer's inputs, dormant, and in sync with the manifest.
+    const example = /```yaml\n([^]*?)```/.exec(fs.readFileSync('docs/review-dispatch.md', 'utf8'))[1], [on, jobs] = example.split('\njobs:\n');
+    const keys = (text, pattern) => [...text.matchAll(pattern)].map(m => m[1]).join(), concurrency = text => /^concurrency:\n.*\n.*$/m.exec(text)[0];
+    assert.deepEqual([keys(on, /^( {0,2}[a-z_-]+:(?: \{\})?)/gm), keys(on, /^      ([a-z_]+):$/gm), keys(jobs, /^  ([a-z-]+):$/gm), concurrency(on)],
+      ['name:,run-name:,on:,  workflow_dispatch:,permissions: {},concurrency:,  group:,  cancel-in-progress:', 'task,repo,item,kind,head,pool', 'review-gate,review', concurrency(dispatch)]);
+    const lane = text => job('review', text).split('\n\n')[0].trimEnd(), exampleGate = job('review-gate', example);
+    assert.ok(/^        options: \[review\]$/m.test(on) && lane(example) === lane() && !/needs:/.test(exampleGate) && !/secrets:|inherit/.test(example.replace(/^ *#.*$/gm, '')));
+    assert.ok(exampleGate.includes(`if: ${expression("inputs.kind == 'review'")}`) && title(inputs, example) === title(inputs));
+    for (const [extra, status] of [[{}, 0], [{ ACTIVATION: '' }, 1], [{ ACTIVATION: 'Enabled' }, 1], [{ HEAD: 'A'.repeat(40) }, 1], [{ HEAD: `${head}\n` }, 1]])
+      assert.equal(checkGate(extra, /run: \|\n([^]*)/.exec(exampleGate)[1].replace(/^          /gm, '')).status, status, JSON.stringify(extra));
+    execFileSync('{{ just_executable() }}', ['forge-sync-drift', '.github/forge-sync/repos.json'], { stdio: ['pipe', 'inherit', 'inherit'], input: JSON.stringify({ repo: 'cgwalters-forge/agent-board',
+      review: example, dependabot: fs.readFileSync('.github/dependabot.yml', 'utf8'), justfile: true, renovate: fs.readFileSync('.github/renovate.json', 'utf8') }) });
     const kinds = ['implement', 'triage', 'research', 'session', 'review', 'fix'];
     assert.match(dispatch, new RegExp(`^        options: \\[${kinds.join(', ')}\\]$`, 'm'));
     // The profile job's steps, run as they are: the bounds each kind gets
@@ -1199,39 +1210,27 @@ test-review-caller:
       ['pr', { ...config.pr, noMerge: config.pr.noMerge.filter(e => typeof e === 'string' && e !== DRAFT_REVIEW[0]) }],
       ['follow', config.follow.filter(e => typeof e === 'string' && e !== DRAFT_REVIEW[0])],
     ]) assert.throws(() => draftReviews({ ...config, [key]: value }), undefined, key);
-    assert.doesNotMatch(workflow, /^  workflow_dispatch:/m);
-    assert.doesNotMatch(workflow, /\$\{\{[^\n]*(?:inputs\.|vars\.REVIEW_(?:RECORD_ONLY|POOLS))/);
+    for (const pattern of [/^  workflow_dispatch:/m, /\$\{\{[^\n]*(?:inputs\.|vars\.REVIEW_(?:RECORD_ONLY|POOLS))/]) assert.doesNotMatch(workflow, pattern);
     assert.doesNotMatch(workflow, /^    with:/m, 'do not guess inputs for the old wrapper');
-    const gate = /^    if: >-\n((?: {6}.*\n)+)/m.exec(workflow)?.[1].trim();
-    assert.ok(gate);
-    for (const [event_name, pull, body, want] of [
-      ['pull_request_target', false, '', true],
-      ['issue_comment', true, '/review', true],
-      ['issue_comment', true, '/review again', true],
-      ['issue_comment', true, 'not /review', false],
-      ['issue_comment', false, '/review', false],
-      ['workflow_dispatch', false, '', false],
-    ]) for (const vars of [{}, { REVIEW_DISPATCH: 'true' }, { REVIEW_DISPATCH: 'Enabled' }, { REVIEW_DISPATCH: 'enabled' }]) {
+    const gate = /^    if: >-\n((?: {6}.*\n)+)/m.exec(workflow)?.[1].trim(); assert.ok(gate);
+    for (const [event_name, pull, body, want] of [['pull_request_target', false, '', true], ['issue_comment', true, '/review', true],
+      ['issue_comment', true, '/review again', true], ['issue_comment', true, 'not /review', false],
+      ['issue_comment', false, '/review', false], ['workflow_dispatch', false, '', false]]) for (const vars of [{}, { REVIEW_DISPATCH: 'true' }, { REVIEW_DISPATCH: 'Enabled' }, { REVIEW_DISPATCH: 'enabled' }]) {
       const github = { event_name, event: { issue: { pull_request: pull }, comment: { body } } };
       assert.equal(runInNewContext(gate, { github, vars, startsWith: (s, prefix) => s.startsWith(prefix) }),
         want, `${event_name}: ${body}: REVIEW_DISPATCH=${vars.REVIEW_DISPATCH}`);
     }
-    assert.match(workflow, /^    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
-    assert.match(workflow, /^    types: \[created\]$/m);
+    for (const types of ['opened, synchronize, reopened, ready_for_review', 'created']) assert.ok(workflow.includes(`\n    types: [${types}]\n`), types);
     // Parse the actual trigger tables: commented-out or misplaced fields
     // must not stand in for command authorization or fork admission.
     const files = ['workflow/review.toml', 'workflow/review-command.toml'];
     const bounds = JSON.parse(execFileSync('python3', ['-c',
       'import json, sys, tomllib; print(json.dumps([tomllib.load(open(p, "rb")) for p in sys.argv[1:]]))', ...files], { encoding: 'utf8' }));
-    const triggers = [
-      { events: ['pull_request_target', 'pull_request'], roles: ['all'], bots: ['dependabot[bot]'], forks: true },
-      { events: ['issue_comment'], roles: ['admin', 'maintain', 'write'], bots: [], forks: true, commands: ['/review'] },
-    ];
+    const triggers = [{ events: ['pull_request_target', 'pull_request'], roles: ['all'], bots: ['dependabot[bot]'], forks: true },
+      { events: ['issue_comment'], roles: ['admin', 'maintain', 'write'], bots: [], forks: true, commands: ['/review'] }];
     for (const [i, bound] of bounds.entries()) {
       assert.deepEqual(bound.github?.trigger, triggers[i], files[i]);
-      assert.deepEqual(bound.hosts, ['github.com'], files[i]);
-      assert.deepEqual(bound.repos, ['cgwalters-forge/tracker'], files[i]);
-      assert.deepEqual(bound.bases, ['main'], files[i]);
+      assert.deepEqual([bound.hosts, bound.repos, bound.bases], [['github.com'], ['cgwalters-forge/tracker'], ['main']], files[i]);
     }
     console.log('ok dormant ordinary review gate, exclusive routes, expected-head forwarding, exact identity and unchanged legacy admission');
 

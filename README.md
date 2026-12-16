@@ -1009,6 +1009,21 @@ Missing callers are drift, not silently exempted. Legacy-shaped YAML in the
 offline fixtures still exercises the generic exact-job comparison; the real
 manifest and `just test-forge-sync` require the ordinary caller.
 
+The [16 December run](https://github.com/cgwalters-forge/tracker/actions/runs/49693957289)
+and a read-only rerun the same day report nine repositories in drift
+([#1005](https://github.com/cgwalters-forge/tracker/issues/1005)): eight
+without `dispatch.yml`, agentic-job without a review job, five daily
+Dependabot and four Renovate preset discrepancies. The repairs are pull
+requests in those repositories, in the order of
+[docs/review-dispatch.md](docs/review-dispatch.md), which holds the
+review-only caller to install and the isolated lane for agentic-job. The
+caller is dormant until `REVIEW_DISPATCH=enabled`, which stays with
+[#1171](https://github.com/cgwalters-forge/tracker/issues/1171) and #1500.
+The Dependabot and Renovate lines stay in the report until fixed there or
+reconciled with successor coverage proven in
+[#1736](https://github.com/cgwalters-forge/tracker/issues/1736); a pending
+rollout earns no exemption. #1005 closes when a scheduled run passes.
+
 Merge queue reporting is off by default. Try it without changing the manifest:
 `FORGE_SYNC_MERGE_QUEUE=true just forge-sync --json`. `--json` writes one report
 with `failed` (repository names) and `drift` (details) to stdout; drift still
