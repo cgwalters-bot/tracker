@@ -36,7 +36,7 @@ concurrency:
 # the bot's token, so move it only with a review of that revision's
 # `review send`.
 env:
-  AGENT_BOARD_REV: 5464ade81d86ab68cbbdc27e4883cce719f96573
+  AGENT_BOARD_REV: dbdbd658e5a089c61dd2e43495b67937b5431f65
 
 jobs:
   send:
