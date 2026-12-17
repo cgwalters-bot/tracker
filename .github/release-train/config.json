@@ -54,6 +54,13 @@
       "files": [
         ".github/workflows/review.yml"
       ]
+    },
+    {
+      "repository": "cgwalters-forge/review",
+      "fork": "cgwalters-bot/review",
+      "files": [
+        ".github/workflows/review.yml"
+      ]
     }
   ]
 }

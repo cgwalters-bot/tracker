@@ -3799,6 +3799,16 @@ fn release_train_uses_the_configured_request_budget() {
     assert_eq!(train["requestLimit"], 1000);
 }
 
+#[test]
+fn release_train_lists_review_as_a_caller() {
+    let train = json_file("../release-train/config.json");
+    assert!(train["callers"].as_array().expect("callers").contains(&json!({
+        "repository": "cgwalters-forge/review",
+        "fork": "cgwalters-bot/review",
+        "files": [".github/workflows/review.yml"]
+    })));
+}
+
 // Caller-only deployment of agent-board's existing verified image stage.
 #[test]
 fn release_train_promotes_the_verified_secure_host_image() {
