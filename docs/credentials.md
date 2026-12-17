@@ -61,6 +61,8 @@ step can change what a later writer step runs. For example, both `poll.yml` and
 `broker-probe.yml` must stop running `actions/tailscale@main` before their
 replacement credentials are provisioned. If a dependency cannot be pinned,
 remove it from the writer's execution path before provisioning the credential.
+Supervisor pins the shared wrapper by commit; verify its transitive
+dependencies before provisioning a replacement writer there too.
 
 Use fresh environments for the replacement writers. Reruns keep the original
 caller SHA and ref, so even an old run from `main` can request an environment

@@ -52,9 +52,8 @@ jobs:
 
   soak:
     needs: validate
-    # dispatch.yml's deployment wrapper, not generic agentic-job; at main,
-    # as config.rs requires of every caller but dispatch and review.
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@main
+    # dispatch.yml's deployment wrapper, not generic agentic-job.
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@078f8ac268019a6801dbbd5de45f131f7f0a070d # main, agentic-job v0.6.24 (actions#370)
     permissions:
       contents: read
       issues: write

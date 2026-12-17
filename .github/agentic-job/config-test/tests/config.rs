@@ -1551,10 +1551,6 @@ fn dispatch_forwards_optional_issue_repository_without_redirecting_work() {
     assert!(input.contains("        type: string\n        default: ''\n"));
     assert!(!input.contains("required: true"));
     let run = workflow.split_once("\n  run:\n").unwrap().1.split_once("\n  # Threat:").unwrap().0;
-    // Keep this dispatch-only pin separate from the review release train's
-    // literal wrapper references, which it scans and rewrites in this file.
-    let wrapper = "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml";
-    assert!(has_line(run, &format!("    uses: {wrapper}@078f8ac268019a6801dbbd5de45f131f7f0a070d")));
     for line in [
         "      repo: ${{ inputs.repo }}",
         "      item: ${{ inputs.item }}",
@@ -3688,7 +3684,7 @@ fn is_commit(rev: &str) -> bool {
 }
 
 #[test]
-fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_and_pin_the_rest() {
+fn workflows_pin_external_dependencies_and_selected_internal_dependencies() {
     let dispatch_repo = json_file("../poll/agent-board.json")["dispatchRepo"].as_str().expect("dispatchRepo").to_owned();
     let owner = format!("{}/", dispatch_repo.split('/').next().unwrap_or_default());
     let dir = here().join("../workflows");
@@ -3717,15 +3713,12 @@ fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_an
             // Compared in parts: this file is one the release train moves the
             // review pin in (.github/release-train/config.json), and it
             // stalls on a second, unversioned `actions/...yml@<commit>`.
-            // session.yml holds tracker's secrets in a long-lived listener, so
-            // it pins the wrapper commit that added listening sessions.
-            let dispatch_wrapper = uses.split_once('@')
-                .is_some_and(|(path, pin)| path == "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml"
-                     && matches!(
-                         (file.as_str(), pin),
-                         ("dispatch.yml", "078f8ac268019a6801dbbd5de45f131f7f0a070d")
-                             | ("session.yml", "078f8ac268019a6801dbbd5de45f131f7f0a070d")
-                     ));
+            // Keep the shared wrapper immutable at these call sites without
+            // hard-coding a SHA that would reject a release train update.
+            let pinned_wrapper = matches!(file.as_str(), "dispatch.yml" | "session.yml" | "supervisor.yml" | "soak.yml")
+                && uses.split_once('@').is_some_and(|(path, _)| {
+                    path == "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml"
+                });
             // These callers compose the harness directly: policy/check/apply and the
             // actions must run at one immutable source revision. Its workflow
             // test checks that all six pins agree.
@@ -3742,7 +3735,7 @@ fn workflows_follow_our_own_repositories_at_main_dispatch_and_review_excepted_an
             ) {
                 continue;
             }
-            let ok = match uses.starts_with(&owner) && file != "review.yml" && !dispatch_wrapper && !composed_piece && !key_handler {
+            let ok = match uses.starts_with(&owner) && file != "review.yml" && !pinned_wrapper && !composed_piece && !key_handler {
                 true => is_ref(uses, |rev| rev == "main"),
                 false => is_ref(uses, is_commit),
             };
