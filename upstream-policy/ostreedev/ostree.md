@@ -11,11 +11,11 @@ sources:
     sha: 3574c9e2aa507a3f0150fb44e8bd028901da6c21
   - repo: ostreedev/ostree
     path: docs/contributing-tutorial.md
-    sha: 0bcf8feb5f35b9683eb2ef2cc6c812cbe0c0bb78
+    sha: 06cbd2bf946b28cff3f0c43b3d27e81e925b532e
   - repo: ostreedev/ostree
     path: .gemini
     sha: 88df54196690e5750f622b07aaa84a91abbaec7a
-checked: 2026-11-11; default-branch sources and policy-name inventory rechecked against GitHub
+checked: 2026-12-17; default-branch sources and policy-name inventory rechecked against GitHub
 rebase: any
 ---
 
