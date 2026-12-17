@@ -1392,7 +1392,7 @@ const REPOS: &[Repo] = &{
     [
         owned("cgwalters-forge/tracker"), owned("cgwalters-forge/agentic-job"), owned("cgwalters-forge/agent-board"),
         owned("cgwalters-forge/review"), owned("cgwalters-forge/actions"), owned("cgwalters-forge/agenthome"),
-        owned("cgwalters-forge/misctool"), owned("cgwalters-forge/forge-infra"),
+        owned("cgwalters-forge/misctool"), owned("cgwalters-forge/runner-bcvk"), owned("cgwalters-forge/forge-infra"),
         owned("cgwalters-forge/cgwalters-forge.github.io"), owned("cgwalters-forge/atomic-linux-sandbox"),
         owned("cgwalters-forge/new-tool-x"),
         midstream("cgwalters-forge/composefs-rs"), midstream("cgwalters-forge/bootc"), midstream("cgwalters-forge/bcvk"),
@@ -2287,6 +2287,18 @@ fn atomic_linux_sandbox_is_a_followed_work_target_not_a_midstream_fork() {
     assert!(!covers(&pass["pr"]["noMerge"], known(repo), true));
 }
 
+#[test]
+fn runner_bcvk_is_an_ordinary_work_target() {
+    let repo = "cgwalters-forge/runner-bcvk";
+    for name in ["dispatch.toml", "fix.toml"] {
+        assert!(lists(name)[1].iter().any(|r| r == repo), "{name}");
+    }
+    let board = json_file("../poll/agent-board.json");
+    assert!(board["schedule"]["repositories"].as_array().unwrap().contains(&json!(repo)));
+    let manifest = json_file("../forge-sync/repos.json");
+    assert!(manifest["repos"].as_array().unwrap().contains(&json!({"repo": repo})));
+}
+
 // These forks take staged pull requests under midstream bounds only. The
 // pass schedules their work and follows fixes but never merges into them.
 #[test]
@@ -3123,7 +3135,7 @@ fn the_bounds_admit_each_repository_by_name_or_metadata() {
     for (repo, expected) in [
         ("cgwalters-forge/tracker", OWNED), ("cgwalters-forge/agentic-job", OWNED), ("cgwalters-forge/agent-board", OWNED),
         ("cgwalters-forge/review", OWNED), ("cgwalters-forge/actions", OWNED), ("cgwalters-forge/agenthome", OWNED),
-        ("cgwalters-forge/misctool", OWNED), ("cgwalters-forge/forge-infra", OWNED),
+        ("cgwalters-forge/misctool", OWNED), ("cgwalters-forge/runner-bcvk", OWNED), ("cgwalters-forge/forge-infra", OWNED),
         ("cgwalters-forge/cgwalters-forge.github.io", OWNED), ("cgwalters-forge/atomic-linux-sandbox", OWNED),
         ("cgwalters-forge/new-tool-x", [true, false, false, false, true, true]),
         ("cgwalters-forge/composefs-rs", MIDSTREAM), ("cgwalters-forge/bootc", MIDSTREAM), ("cgwalters-forge/bcvk", MIDSTREAM),
@@ -3141,7 +3153,7 @@ fn the_bounds_admit_each_repository_by_name_or_metadata() {
         let got = files.map(|file| admits(file, known(repo)));
         assert_eq!(got, expected, "{repo}: {files:?}");
     }
-    assert_eq!(REPOS.len(), 28, "every repository has a row above");
+    assert_eq!(REPOS.len(), 29, "every repository has a row above");
 }
 
 #[test]
