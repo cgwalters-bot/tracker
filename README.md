@@ -1167,7 +1167,9 @@ health pass. `agent-board supervise due` decides the sweep from the
 `times.json` the previous `supervisor-health` artifact carries: a pass
 sweeps when the last sweep was two hours ago or more, or on an explicit
 request (a prompt or a comment). If looking up that artifact fails (rather
-than finding no artifact), only an explicit request triggers a sweep (#814). `health.json` is a list of checks
+than finding no artifact), only an explicit request triggers a sweep (#814).
+A session, or a due sweep the trigger declines, keeps the previous sweep
+time. `health.json` is a list of checks
 with `id`, `status` (`ok`, `warn`, `fail`), evidence links and a suggested
 action; each check also has one summary line. All thresholds and collection
 bounds are in `.github/supervisor/config.json`, with repository identities
@@ -1289,15 +1291,25 @@ gh workflow run supervisor.yml -R cgwalters-forge/tracker \
 ```
 
 With `-f session=true` (and optionally `-f pool=openai`, default `claude`)
-the agent runs as an interactive session: after its first turn it waits for
-the operator's prompts over the tailnet, for up to `session.json`'s
-`idleMinutes` each, and its `supervisor-actions` comment goes to the executor
-when the session ends, as for any run. A session is an explicit request, in
-`supervisor-agent`, and needs `TAILNET_DOMAIN` and `session.json` enabled.
+the agent answers the operator in a public chat over the tailnet and sweeps
+only when asked. An idle chat can still return requests under the current
+supervisor profile; see [agent-board#1453](https://github.com/cgwalters-forge/agent-board/issues/1453).
+A session does not advance the scheduled sweep clock. Set `-f idle-minutes=N`
+(1 to 60, default `session.json`'s `idleMinutes`) to choose how long the
+session waits between turns. Any
+`supervisor-actions` comment goes to the executor when the session ends.
+A session is an explicit request, in `supervisor-agent`, and needs
+`TAILNET_DOMAIN`, `session.json` enabled, and comment hand-back
+(`SUPERVISOR_HANDBACK` unset).
 A step posts its `wss://` endpoint on `session.json`'s issue (#728) as
 `session.yml`'s runs have it; the control app's chat pane reads only the
 workflows its configuration lists, so far `session.yml`. `[session]`
 operators and origins are `hosted.toml`'s, copied into `supervisor.toml`.
+
+```sh
+gh workflow run supervisor.yml -R cgwalters-forge/tracker \
+  -f session=true -f idle-minutes=15
+```
 
 A check that never clears fails on every pass and so started an agent every
 cooldown hour to read the same report (#804). With
