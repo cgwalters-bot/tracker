@@ -1815,9 +1815,17 @@ fn dispatch_passes_the_run_only_a_configuration_from_its_closed_set() {
     let step = step_script("Resolve the runner configuration");
     let resolve = |config: &str| run_step(&step, &[("CONFIG", config)]).ok();
     // A normal dispatch leaves the wrapper its default, hosted.toml.
-    assert_eq!(resolve("hosted").as_deref(), Some("config=\n"));
-    assert_eq!(resolve("acp-experiment").as_deref(), Some("config=.github/agentic-job/acp-experiment.toml\n"));
-    assert_eq!(resolve("buildroot-probe").as_deref(), Some("config=.github/agentic-job/buildroot-probe.toml\n"));
+    for (choice, path) in [
+        ("hosted", ""),
+        ("acp-experiment", ".github/agentic-job/acp-experiment.toml"),
+        ("buildroot-probe", ".github/agentic-job/buildroot-probe.toml"),
+    ] {
+        let output = resolve(choice).expect("resolving an allowed config");
+        assert_eq!(output, format!("config={path}\n"));
+        if let Some(file) = path.strip_prefix(".github/agentic-job/") {
+            assert_egress_off(&toml_file(file), path);
+        }
+    }
     for config in ["", "dispatch.toml", ".github/agentic-job/dispatch.toml", "hosted acp-experiment"] {
         assert_eq!(resolve(config), None, "{config}");
     }
@@ -1882,12 +1890,60 @@ fn agentic_job_config_takes_acp_experiment_and_refuses_it_without_the_cap() {
     assert!(!hosted.contains("child-agent"));
 }
 
-// The egress lockdown is off by operator decision (#1441): no proxy, so no
-// network rules and no write policy. acp-experiment.toml is held to this copy.
+fn assert_egress_off(config: &toml::Table, file: &str) {
+    let expected = toml::Table::from_iter([("proxy".into(), toml::Value::Boolean(false))]);
+    assert_eq!(config.get("egress").and_then(toml::Value::as_table), Some(&expected), "{file}");
+}
+
+fn workflow_query(path: &Path, query: &str) -> Value {
+    let output = Command::new("yq")
+        .args(["-o=json", query])
+        .arg(path)
+        .output()
+        .expect("running yq to read workflow config inputs");
+    assert!(output.status.success(), "{}: {}", path.display(), String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+// See hosted.toml for why the egress proxy is off in deployed runs.
 #[test]
-fn hosted_turns_the_egress_lockdown_off() {
-    let hosted = toml_file("hosted.toml");
-    assert_eq!(hosted["egress"].to_string(), "{ proxy = false }");
+fn workflow_configs_turn_the_egress_proxy_off() {
+    assert_egress_off(&toml_file("hosted.toml"), "hosted.toml");
+    for entry in std::fs::read_dir(here().join("../workflows")).expect("listing the workflows") {
+        let path = entry.expect("a workflow").path();
+        if !matches!(path.extension().and_then(|ext| ext.to_str()), Some("yml" | "yaml")) {
+            continue;
+        }
+        let workflow = path.file_name().unwrap().to_string_lossy();
+        let configs = workflow_query(&path, r#"[(.jobs[].with, .jobs[].steps[].with) | select(has("config")) | .config]"#);
+        for value in configs.as_array().expect("config inputs") {
+            let value = value.as_str().unwrap_or_else(|| panic!("{workflow}: expected a config string, got {value}"));
+            match (workflow.as_ref(), value) {
+                // The dispatch resolver test checks each selected file.
+                ("dispatch.yml", "${{ needs.profile.outputs.config }}") => (),
+                // CI's soak contract checks both intentional A/B variants.
+                ("soak.yml", "${{ needs.validate.outputs.config }}") => {
+                    let source = workflow_query(&path, r#"[.jobs.validate.outputs.config, (.jobs.validate.steps[] | select(.id == "inputs") | .run)]"#);
+                    assert_eq!(source, json!(["${{ steps.inputs.outputs.config }}", "node workflow/soak.cjs validate"]), "{workflow}: soak config source");
+                }
+                // secure-host gets a projection of the prepared hosted config.
+                ("retro.yml" | "weekly-comparison.yml", "${{ runner.temp }}/agentic-job-host.toml") => {
+                    let source = workflow_query(&path, r#"[.jobs.agent.steps[] | select(.name == "The host configuration") | .run]"#);
+                    assert_eq!(source, json!([concat!(
+                        "agentic-job config --host --from /var/tmp/agentic-job/config.toml ",
+                        "--string sandbox.env.PATH=/var/tmp/agentic-job:/usr/local/bin:/usr/bin:/bin ",
+                        "> \"$RUNNER_TEMP/agentic-job-host.toml\"",
+                    )]), "{workflow}: generated host config source");
+                }
+                (_, value) => {
+                    let file = value.strip_prefix(".github/agentic-job/").unwrap_or_else(|| {
+                        panic!("{workflow}: cover the egress setting for config: {value}")
+                    });
+                    assert_egress_off(&toml_file(file), value);
+                }
+            }
+        }
+    }
     if !agentic_job_installed() {
         return;
     }
@@ -1897,6 +1953,8 @@ fn hosted_turns_the_egress_lockdown_off() {
     ]);
     assert!(has_lines(&hosted, &["[egress]", "proxy = false"]), "{hosted}");
     assert!(!hosted.contains("write-policy"), "{hosted}");
+    let host = agentic_job_ok(&["config", "--host", "--from", &path_of("hosted.toml")]);
+    assert_egress_off(&host.parse().expect("projected host config"), "hosted.toml (host projection)");
 }
 
 #[test]
