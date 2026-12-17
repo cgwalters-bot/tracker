@@ -601,6 +601,14 @@ still hold. The approved branch is never overwritten: publication uses a
 create-only `bot/promote/APPROVED_OID` branch when rewriting is needed. These
 semantics live in agent-board, not a tracker-side rewrite engine.
 
+With `promote.carryRebasedApproval`, a fork-base move after the approved head
+was pushed does not require a new approval if every move was a fast-forward
+from the original base tip and the moved tip contains none of the PR's commits.
+Promotion publishes only if every outgoing commit keeps its `git patch-id
+--verbatim` when replayed onto the live upstream base, including on retries.
+A retarget, replay conflict or changed patch still holds for a new head and
+approval.
+
 `promote.botAuthorEmails` lets replay recognize the bot's former email when
 GitHub reports no mapped author and attributes the committer to the configured
 bot or `github-actions[bot]`. An email alone is not proof of authorship. This
