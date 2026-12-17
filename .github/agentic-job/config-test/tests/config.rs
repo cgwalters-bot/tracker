@@ -204,9 +204,6 @@ try {
 "#);
 }
 
-/// The agents that load skills; a pool of any other runs the `-full` profiles.
-const SKILLED_AGENTS: [&str; 2] = ["claude", "opencode"];
-
 const KINDS: [&str; 6] = ["implement", "fix", "triage", "research", "session", "review"];
 
 // Run the shipped workflow code with only the API transport replaced.
@@ -1738,11 +1735,9 @@ fn acp_experiment_is_hosted_and_a_child_agent_and_hosted_has_none() {
     assert!(!has_line_starting(&hosted, "[child-agent]"));
     assert!(has_lines(own, &["[child-agent]", r#"name = "vibe""#, r#"model = "zai-glm-5-3""#]));
     assert!(has_lines(own, &["[limits]", "max-requests = 400"]));
-    // Every run on the mistral pool, main agent or child, gets GLM a window
-    // well over Vibe's 32k default (#651); the copy above holds both files to it.
+    // The GLM child gets a window well over Vibe's 32k default (#651);
+    // the copy above holds both files to it.
     assert!(has_lines(&hosted, &["[agent.context-windows]", r#""zai-glm-5-3" = 131072"#]));
-    // The child's model is the mistral pool's, the one dispatch can select.
-    assert_eq!(pools()["mistral"]["model"], "zai-glm-5-3");
 }
 
 // The diagnostic's only difference from an ordinary run is its setup script
@@ -1783,7 +1778,7 @@ fn every_rust_target_gets_rustfmt_and_clippy_with_cargo() {
 // Pool settings may name a tier for its automatic pools (tracker#837), so
 // every pool has one; fable's allowance is apart, so only a person spends it.
 #[test]
-fn every_pool_has_a_tier_and_tier_1_and_tier_2_each_an_automatic_pool() {
+fn every_pool_has_a_tier_and_tier_1_has_automatic_pools() {
     let pools = pools();
     for (name, pool) in &pools {
         assert!(matches!(pool["tier"].as_i64(), Some(1 | 2)), "{name}.tier");
@@ -1797,7 +1792,6 @@ fn every_pool_has_a_tier_and_tier_1_and_tier_2_each_an_automatic_pool() {
             .collect()
     };
     assert_eq!(tier(1), ["claude", "openai"]);
-    assert_eq!(tier(2), ["mistral"]);
     assert_eq!([&pools["fable"]["tier"], &pools["fable"]["auto"]], [&json!(1), &json!(false)]);
 }
 
@@ -3581,10 +3575,21 @@ fn dispatch_pool_settings_have_what_dispatch_reads_and_a_well_formed_allowance()
         assert!(currency.len() == 3 && currency.chars().all(|c| c.is_ascii_uppercase()), "{name}.allowance.currency");
         assert_eq!(allowance.get("period"), Some(&json!("calendar-month")));
     }
-    assert_eq!(pools["mistral"]["agent"], "vibe");
-    assert_eq!(pools["mistral"]["model"], "zai-glm-5-3");
-    assert_eq!(pools["mistral"]["budget"], "1000");
-    assert_eq!(pools["mistral"]["allowance"], json!({ "amount": 300, "currency": "USD", "period": "calendar-month" }));
+}
+
+#[test]
+fn dispatch_pool_registry_excludes_mistral_and_operator_choices_stay_on_claude_and_openai() {
+    let pools = pools();
+    assert!(!pools.contains_key("mistral"));
+    for pool in ["claude", "openai"] {
+        assert!(pools.contains_key(pool), "missing pool {pool}");
+    }
+    for file in ["session.yml", "supervisor.yml"] {
+        let workflow = read(&format!("../workflows/{file}"));
+        let (_, input) = workflow.split_once("\n      pool:\n").expect("pool input");
+        assert!(input.lines().take_while(|line| line.starts_with("        "))
+            .any(|line| line == "        options: [claude, openai]"), "{file}");
+    }
 }
 
 #[test]
@@ -3655,10 +3660,7 @@ fn dispatch_pool_selection_gives_an_agent_without_skills_the_full_implement_prof
         };
         format!("{}\nthe task", profile(name))
     };
-    let pools = pools();
-    let agents: Vec<&str> = pools.values().map(|p| p["agent"].as_str().expect("a pool's agent")).collect();
-    assert!(agents.iter().any(|a| !SKILLED_AGENTS.contains(a)));
-    assert!(agents.iter().any(|a| SKILLED_AGENTS.contains(a)));
+    // The fallback agent can still lack skills even when no named pool does.
     for skilled in [true, false] {
         for kind in KINDS {
             assert_eq!(run(kind, skilled), Some(expected(kind, skilled)), "{kind}, skilled {skilled}");
@@ -3955,51 +3957,6 @@ fn the_pass_does_not_opt_into_operator_questions_only_at_the_current_pin() {
         matches!(pass.get("operatorQuestionsOnly"), None | Some(Value::Bool(false))),
         "do not enable operatorQuestionsOnly until it honors reserved domains and preserves manual pauses"
     );
-}
-
-#[test]
-fn dispatch_pool_mistral_reaches_the_triage_wrapper() {
-    let dispatch = dispatch();
-    let (profile, run) = dispatch.split_once("\n  run:\n").expect("ordinary wrapper job");
-    assert!(has_lines(profile, &[
-        "      agent: ${{ steps.pool.outputs.agent }}",
-        "      model: ${{ steps.pool.outputs.model }}",
-        "      budget: ${{ steps.pool.outputs.budget }}",
-    ]));
-    assert!(has_lines(run, &[
-        "      agent: ${{ needs.profile.outputs.agent }}",
-        "      model: ${{ needs.profile.outputs.model }}",
-        "      budget: ${{ needs.profile.outputs.budget || '500' }}",
-    ]));
-
-    // AGENT_BOARD can point to the verified dispatch pin, as for test-pass-config.
-    let Some(agent_board) = std::env::var_os("AGENT_BOARD").filter(|path| !path.is_empty()) else {
-        return;
-    };
-    let output = Command::new(agent_board)
-        .args(["pools", "resolve", "--kind", "triage", "--pool", "mistral", "--pools"])
-        .arg(here().join("pools.json"))
-        .output()
-        .expect("run agent-board pools resolve");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8(output.stdout).unwrap(),
-        "agent=vibe\nmodel=zai-glm-5-3\nbudget=1000\nskilled=false\n");
-}
-
-#[test]
-fn dispatch_pool_mistral_stays_manual_until_monthly_pacing_is_available() {
-    let pass = json_file("../pass.json");
-    // A manual pool and an allowance in pools.json do not give pass a usage
-    // window. Do not enable automatic triage while that allowance is unmetered.
-    assert_eq!(pass["triagePools"], json!(["openai", "claude"]));
-    assert!(pass["pools"].get("mistral").is_none());
-
-    for pools in [&pass["planPools"], &pass["pr"]["fixPools"]] {
-        assert!(!pools.as_array().expect("pool list").contains(&json!("mistral")));
-    }
-    for key in ["toilFixPool", "conflictFixPool"] {
-        assert_ne!(pass["pr"][key], "mistral", "pr.{key}");
-    }
 }
 
 #[test]

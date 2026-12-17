@@ -10,7 +10,7 @@ on:
       pool:
         description: Inference pool from pools.json
         type: choice
-        options: [claude, openai, mistral]
+        options: [claude, openai]
         default: claude
       prompt:
         description: Optional public opening prompt
