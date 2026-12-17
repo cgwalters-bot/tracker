@@ -1295,7 +1295,9 @@ the agent answers the operator in a public chat over the tailnet and sweeps
 only when asked. A running chat still blocks other supervisor agents, but a
 finished chat does not count toward the failure cooldown. If the operator makes
 no request, the chat ends with `noop`.
-A session does not advance the scheduled sweep clock. Set `-f idle-minutes=N`
+A session does not advance the scheduled sweep clock, and it reuses the
+previous pass's health report when that was taken under an hour ago; its
+task then says when. Set `-f idle-minutes=N`
 (1 to 60, default `session.json`'s `idleMinutes`) to choose how long the
 session waits between turns. Any
 `supervisor-actions` comment goes to the executor when the session ends.
