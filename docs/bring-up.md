@@ -904,8 +904,9 @@ retained shadow before relying on its comparisons.
    its reviewed workflow code and denies every other workflow/ref. Verify
    immutable reviewed pins for all executable dependencies, including
    transitive actions, unless the credential boundary enforces the reviewed
-   resolution. A caller SHA alone does not pin poll's `tailscale@main` or
-   supervisor's wrapper at `@main`. Test denial with non-production
+   resolution. Supervisor pins the shared wrapper by commit, but still needs
+   transitive verification. A caller SHA alone does not pin poll's
+   `tailscale@main`. Test denial with non-production
    credentials; leave each unproven lane paused without a live grant.
 
    Record the expected GitHub actor for each writing lane and verify the

@@ -497,10 +497,8 @@ jobs:
           const soak = require(path.resolve('workflow/soak.cjs'));
           const workflow = fs.readFileSync('.github/workflows/soak.yml', 'utf8');
           const dispatch = fs.readFileSync('.github/workflows/dispatch.yml', 'utf8');
-          // dispatch.yml pins this wrapper; every other caller follows main.
           const route = /uses: (cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job\.yml)@/;
           assert.equal(route.exec(workflow)[1], route.exec(dispatch)[1]);
-          assert.match(workflow, /cgwalters-agentic-job\.yml@main\n/);
           assert.match(workflow, /default: '90'/);
           assert.match(workflow, /group: soak-\$\{\{ inputs.egress \}\}/);
           assert.match(workflow, /needs: validate/);
