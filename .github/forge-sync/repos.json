@@ -14,6 +14,7 @@
     { "repo": "cgwalters-forge/forge-infra" },
     { "repo": "cgwalters-forge/cgwalters-forge.github.io" },
     { "repo": "cgwalters-forge/atomic-linux-sandbox" },
-    { "repo": "cgwalters-forge/misctool" }
+    { "repo": "cgwalters-forge/misctool" },
+    { "repo": "cgwalters-forge/runner-bcvk" }
   ]
 }

@@ -52,6 +52,7 @@
       "cgwalters-forge/actions",
       "cgwalters-forge/agenthome",
       "cgwalters-forge/misctool",
+      "cgwalters-forge/runner-bcvk",
       "cgwalters-forge/composefs-rs",
       "cgwalters-forge/bootc",
       "cgwalters-forge/bcvk",
