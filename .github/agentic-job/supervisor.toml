@@ -32,5 +32,5 @@ origins = ["https://cgwalters-forge.github.io"]
 watch-item = true
 
 [commit]
-author = "cgwalters-bot <17814078+cgwalters-bot@users.noreply.github.com>"
-trailers = ["Assisted-by: https://github.com/cgwalters/cgwalters#llms"]
+author = "Colin Walters <walters+llm@verbum.org>"
+trailers = ["Generated-by: https://github.com/cgwalters/#llms"]
