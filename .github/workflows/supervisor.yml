@@ -60,23 +60,28 @@ env:
   AGENT_BOARD_REV: a1bcc4946afd049a55e35d006632209db2389e7f
 # Keep whole runs serialized: trigger considers the previous workflow active
 # through execute, even after its agent job ends, so a job-only group would
-# discard manual prompts in that window. GitHub keeps one pending run per
-# group and a newer arrival replaces it, so the fifteen-minute health passes
-# get their own group: sharing one, the next pass would evict a prompt queued
-# behind a long agent run. A health pass that finds an agent active declines
-# (failures keep their cooldown and retry); a manual prompt declined that way
-# fails visibly below. A run the health job skips (any comment but the
-# operator's on the requests issue, or a run off the default branch) gets a
-# group of its own: in a shared group it would evict a pending run and then
-# do nothing (#803). That first branch is the negation of health's `if`;
-# change both together. A prompt-less dispatch is a health pass too: in
-# supervisor-agent it would evict a prompt. The operator's artifact/apply
-# bootstrap joins supervisor-agent like a prompt; one the health job refuses
-# gets its own group, with the same predicate as that refusal. A session
-# dispatch, prompt or not, uses supervisor-agent, so health passes keep running
-# beside it and none evicts it; it holds that group for up to its idle
-# timeout after each turn and its turn limit, while later prompts and
-# comments wait (one of them pending) behind it.
+# discard manual prompts in that window. With `queue: max` supervisor-agent
+# keeps up to 100 pending runs, started roughly in arrival order, so a sweep
+# no longer evicts a prompt waiting behind a chat; a sweep that waited
+# decides whether it is due when it starts, from the newest report. `queue`
+# is not documented to take an expression, so the fifteen-minute health
+# passes each get a run group of their own and serialize only their health
+# job, in supervisor-health, which keeps one pending job as GitHub's default:
+# they keep running beside a long agent run, and no backlog of them builds
+# up behind one. A health pass that finds an agent active declines
+# (failures keep their cooldown and retry); a manual prompt declined that
+# way fails visibly below. A run the health job skips (any comment but the operator's on the
+# requests issue, or a run off the default branch) gets a group of its own:
+# in a shared group it would wait for nothing, or with one pending run evict
+# one and then do nothing (#803). That first branch is the negation of
+# health's `if`; change both together. A prompt-less dispatch is a health
+# pass too, so it does not wait behind a chat in supervisor-agent. The
+# operator's artifact/apply bootstrap joins supervisor-agent like a prompt;
+# one the health job refuses gets its own group, with the same predicate as
+# that refusal. A session dispatch, prompt or not, uses supervisor-agent, so
+# health passes keep running beside it; it holds that group for up to its
+# idle timeout after each turn and its turn limit, while later prompts,
+# comments and sweeps wait behind it.
 concurrency:
   group: >-
     ${{ (!(github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
@@ -88,8 +93,9 @@ concurrency:
     inputs.prompt == '' && !inputs.session)) &&
     format('supervisor-refused-{0}', github.run_id)) ||
     ((github.event.schedule == '*/15 * * * *' ||
-    (github.event_name == 'workflow_dispatch' && inputs.prompt == '' && !inputs.session && !inputs.bootstrap)) && 'supervisor-health') ||
+    (github.event_name == 'workflow_dispatch' && inputs.prompt == '' && !inputs.session && !inputs.bootstrap)) && format('supervisor-health-{0}', github.run_id)) ||
     'supervisor-agent' }}
+  queue: max
   cancel-in-progress: false
 jobs:
   health:
@@ -107,6 +113,14 @@ jobs:
        (github.event.comment.user.login == (vars.OPERATOR || 'cgwalters') &&
         github.event.issue.number == fromJSON(vars.SUPERVISOR_REQUESTS_ISSUE || '656') && github.event.issue.locked == true &&
         !github.event.issue.pull_request))
+    # The health passes' one queue (see the workflow's concurrency), with the
+    # same predicate as their run group there; change both together.
+    concurrency:
+      group: >-
+        ${{ ((github.event.schedule == '*/15 * * * *' ||
+        (github.event_name == 'workflow_dispatch' && inputs.prompt == '' && !inputs.session && !inputs.bootstrap)) && 'supervisor-health') ||
+        format('supervisor-run-{0}', github.run_id) }}
+      cancel-in-progress: false
     runs-on: ubuntu-26.04
     # Build (10), previous report (2), pacing (1), collection (8), plus setup/upload.
     timeout-minutes: 25
