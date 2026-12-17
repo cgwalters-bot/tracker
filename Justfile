@@ -1425,9 +1425,9 @@ pass-state mode:
     new Function('require', 'module', source)(require, runner);
     runner.exports.main(process.argv[2]);
 
-# supervisor.yml's folded concurrency group and health `if`, evaluated as
-# JavaScript on events: a run the gate skips gets a group of its own
-# (#803), and a session dispatch, prompt or not, is an agent run. Also probe artifact transport.
+# supervisor.yml's folded concurrency groups and health `if`, evaluated as
+# JavaScript on events: a run the gate skips gets a group of its own (#803), a session dispatch,
+# prompt or not, is an agent run, and only a health pass queues in supervisor-health. Also probe artifact transport.
 test-supervisor-workflow:
     #!/usr/bin/env node
     const assert = require('node:assert/strict');
@@ -1436,13 +1436,12 @@ test-supervisor-workflow:
     const workflow = fs.readFileSync('.github/workflows/supervisor.yml', 'utf8');
     const folded = (key, indent) => new RegExp(`^${' '.repeat(indent)}${key}: >-\\n((?:${' '.repeat(indent + 2)}.*\\n)+)`, 'm')
       .exec(workflow)[1].split('\n').map(line => line.trim()).filter(Boolean).join(' ');
-    const group = /^\$\{\{ (.*) \}\}$/.exec(folded('group', 2))[1];
+    const [group, job] = [2, 6].map(indent => /^\$\{\{ (.*) \}\}$/.exec(folded('group', indent))[1]);
     const gate = folded('if', 4);
     assert.ok(group.startsWith(`(!(${gate}) && format('supervisor-ignored-{0}', github.run_id))`));
     const { operator } = JSON.parse(fs.readFileSync('.github/poll/agent-board.json', 'utf8'));
     const { issue } = JSON.parse(fs.readFileSync('.github/supervisor/config.json', 'utf8')).agent.requests;
-    const comment = { user: { login: operator } };
-    const requests = { number: issue, locked: true };
+    const comment = { user: { login: operator } }, requests = { number: issue, locked: true };
     const dispatch = (inputs, ref) => ({ event_name: 'workflow_dispatch', inputs: { prompt: '', session: false, ...inputs }, ref }), artifactApply = { SUPERVISOR: 'apply', SUPERVISOR_HANDBACK: 'artifact' };
     for (const [event, expected] of [
       [{ event_name: 'issue_comment', event: { comment, issue: requests } }, 'supervisor-agent'],
@@ -1451,14 +1450,14 @@ test-supervisor-workflow:
       [{ event_name: 'issue_comment', event: { comment: { user: { login: 'outsider' } }, issue: requests } }, 'supervisor-ignored-42'],
       [dispatch({ prompt: 'do it' }), 'supervisor-agent'],
       [dispatch({ prompt: 'do it' }, 'refs/heads/other'), 'supervisor-ignored-42'],
-      [dispatch({}), 'supervisor-health'],
+      [dispatch({}), 'supervisor-health-42'],
       [dispatch({}, 'refs/heads/other'), 'supervisor-ignored-42'],
       [dispatch({ session: true }), 'supervisor-agent'],
       [dispatch({ bootstrap: true }), 'supervisor-refused-42'], [{ ...dispatch({ bootstrap: true }), vars: artifactApply, actor: 'outsider' }, 'supervisor-refused-42'],
       [{ ...dispatch({ bootstrap: true }), vars: artifactApply }, 'supervisor-agent'], [{ ...dispatch({ bootstrap: true, prompt: 'x' }), vars: artifactApply }, 'supervisor-refused-42'], [{ ...dispatch({ bootstrap: true, session: true }), vars: artifactApply }, 'supervisor-refused-42'],
       [dispatch({ session: true, prompt: 'look at #1' }), 'supervisor-agent'],
       [dispatch({ session: true }, 'refs/heads/other'), 'supervisor-ignored-42'],
-      [{ event_name: 'schedule', event: { schedule: '*/15 * * * *' } }, 'supervisor-health'],
+      [{ event_name: 'schedule', event: { schedule: '*/15 * * * *' } }, 'supervisor-health-42'],
       [{ event_name: 'schedule', event: { schedule: '7 */2 * * *' } }, 'supervisor-agent'],
     ]) {
       const context = {
@@ -1474,6 +1473,7 @@ test-supervisor-workflow:
       const got = vm.runInNewContext(group, context);
       assert.equal(got, expected, JSON.stringify(event));
       assert.equal(vm.runInNewContext(gate, context), !got.startsWith('supervisor-ignored-'), JSON.stringify(event));
+      got.startsWith('supervisor-ignored-') || assert.equal(vm.runInNewContext(job, context), got === 'supervisor-health-42' ? 'supervisor-health' : 'supervisor-run-42', JSON.stringify(event));
     }
     assert.match(workflow, /^ {10}PROMPT: \$\{\{ inputs\.prompt \|\| \(inputs\.session && 'session' \|\| \(inputs\.bootstrap && 'bootstrap' \|\| ''\)\) \}\}$/m);
     assert.match(workflow, /^ {6}session: \$\{\{ needs\.health\.outputs\.session == 'true' \}\}\n {6}idle-minutes: \$\{\{ needs\.health\.outputs\.idle \}\}$/m);

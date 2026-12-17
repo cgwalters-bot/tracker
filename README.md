@@ -1323,14 +1323,16 @@ active agent) also waits for a sweep.
 
 Comments, prompts and the sweep share workflow-wide `supervisor-agent`
 concurrency without cancelling an active run, so a request waits through the
-previous executor instead of the trigger discarding it. The fifteen-minute
-health passes, prompt-less dispatches included, use `supervisor-health`: GitHub retains only one pending run per
-group and a newer arrival replaces it, so a shared group would let the next
-pass evict a queued prompt. A health pass that finds an agent active declines
-and retries after its cooldown; a prompt the trigger declines fails its run.
-The executor keeps its own `supervisor-execute` group. A second prompt queued
-behind a pending one still replaces it, so use the requests issue for durable
-requests and steering an active agent.
+previous executor instead of the trigger discarding it. That group keeps up to
+100 pending runs (`queue: max`), so a later prompt or sweep waits behind a
+queued prompt instead of replacing it. The fifteen-minute health passes,
+prompt-less dispatches included, run beside it: only their health job waits,
+in a job-level `supervisor-health` group where, as GitHub's default, a newer
+pass replaces a pending one, so no backlog of them builds up. A health pass
+that finds an agent active declines and retries after its cooldown; a prompt
+the trigger declines fails its run. The executor keeps its own
+`supervisor-execute` group. Use the requests issue for steering an active
+agent.
 The agent is a `research` run
 of the shared wrapper, using `agent.pool` and the wrapper's read-only job
 token, not the bot token. Its task includes the supervisor profile and skill

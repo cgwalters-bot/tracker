@@ -3,3 +3,10 @@
 self-hosted-runner:
   labels:
     - ubuntu-26.04
+
+# GitHub's `queue` concurrency key, which actionlint 1.7.12 does not know
+# yet; drop this once the pinned actionlint accepts it.
+paths:
+  .github/workflows/supervisor.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
