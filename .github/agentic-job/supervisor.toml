@@ -14,6 +14,10 @@ stop-services = [
 [sandbox.check]
 allow-sockets = ["/run/systemd/resolve/", "/run/systemd/netif/", "/run/systemd/resolve.hook/"]
 
+# See hosted.toml for why the egress proxy is off.
+[egress]
+proxy = false
+
 [setup]
 packages = ["python3-venv", "nftables", "just"]
 
