@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AGENT_BOARD_REV: c31afffec54ca33663a35f2d8c0fb4c5801e6aee
+  AGENT_BOARD_REV: 42c7568d79ea4639be278fc6e7cf2d5433e29a4f
 
 jobs:
   promote:
