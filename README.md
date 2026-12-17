@@ -1292,8 +1292,9 @@ gh workflow run supervisor.yml -R cgwalters-forge/tracker \
 
 With `-f session=true` (and optionally `-f pool=openai`, default `claude`)
 the agent answers the operator in a public chat over the tailnet and sweeps
-only when asked. An idle chat can still return requests under the current
-supervisor profile; see [agent-board#1453](https://github.com/cgwalters-forge/agent-board/issues/1453).
+only when asked. A running chat still blocks other supervisor agents, but a
+finished chat does not count toward the failure cooldown. If the operator makes
+no request, the chat ends with `noop`.
 A session does not advance the scheduled sweep clock. Set `-f idle-minutes=N`
 (1 to 60, default `session.json`'s `idleMinutes`) to choose how long the
 session waits between turns. Any

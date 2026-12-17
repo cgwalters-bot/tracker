@@ -35,6 +35,7 @@
     "passConfig": ".github/pass.json",
     "pool": "claude",
     "cooldownHours": 1,
+    "sessionJob": "session-endpoint",
     "skipUnchangedFailures": false,
     "profile": { "repository": "cgwalters-forge/agenthome", "ref": "main" },
     "requests": { "repository": "cgwalters-forge/tracker", "issue": 656 },
