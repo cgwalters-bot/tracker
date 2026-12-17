@@ -1208,7 +1208,7 @@ jobs:
           assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2] && order[2] < workflow.indexOf('\n  agent:\n'));
           assert.match(block('Previous health report'), /--artifact supervisor-health [^]*?--destination "\$RUNNER_TEMP\/previous-health" >> "\$GITHUB_OUTPUT"/);
           assert.match(block('Whether a pass is due'), /READ: \$\{\{ steps\.previous\.outputs\.read \}\}[^]*?\$\{READ:\+--previous "\$RUNNER_TEMP\/previous-health\/times\.json"\}/);
-          assert.match(block('Save health report'), /name: supervisor-health\n +path: \|\n +health\.json\n +times\.json\n/);
+          assert.match(block('Save health report'), /name: supervisor-health\n +path: \|\n +health\.json\n +times\.json\n +taken\n/);
           const keepIf = /if: \$\{\{ (.*?) \}\}/.exec(block('Keep the previous sweep time'))[1];
           const keepRun = /run: \|\n([^]*)/.exec(block('Keep the previous sweep time'))[1].replace(/^ {10}/gm, '');
           const saveIf = /if: \$\{\{ (.*?) \}\}/.exec(block('Save health report'))[1];
@@ -1221,7 +1221,7 @@ jobs:
             const times = daily ? 'now' : previous.times;
             if (times) fs.writeFileSync(`${temp}/times.json`, times);
             const context = { inputs: { session }, cancelled: () => false, hashFiles: file => fs.existsSync(`${temp}/${file}`) ? 'hash' : '',
-              steps: { due: { outputs: { health: 'true', daily: String(daily) } }, trigger: { outputs: { act: String(act) } } } };
+              steps: { due: { outputs: { health: 'true', daily: String(daily) } }, trigger: { outputs: { act: String(act) } }, recent: { outputs: {} } } };
             if (runInNewContext(keepIf, context)) execFileSync('bash', ['-eo', 'pipefail', '-c', keepRun], { cwd: temp, env: { ...process.env, RUNNER_TEMP: temp } });
             assert.ok(runInNewContext(saveIf, context));
             const artifact = Object.fromEntries(['health', 'times'].filter(file => fs.existsSync(`${temp}/${file}.json`))
@@ -1237,25 +1237,55 @@ jobs:
           ]) assert.deepEqual(pass({ health: 'old', times: 'earlier' }, run), { health: 'new', times }, name);
           assert.deepEqual(pass({ health: 'old' }, { daily: true, act: false }), { health: 'new' }, 'a declined first sweep records none');
 
+          // A session reuses a report taken under an hour ago, skips the
+          // snapshot and does not save that report as a new pass's.
+          const steps = ['Recent health report for a session', 'Read-only health snapshot', 'Supervisor profile and operator request'].map(name => workflow.indexOf(`      - name: ${name}\n`));
+          assert.ok(steps[0] >= 0 && steps[0] < steps[1] && steps[1] < steps[2]);
+          const recentRun = /run: \|\n([^]*)/.exec(block('Recent health report for a session'))[1].replace(/^ {10}/gm, '');
+          const at = minutes => new Date(Date.now() - minutes * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+          for (const [taken, reused] of [[at(5), true], [at(59), true], [at(61), false], [at(-5), false], ['2026-13-45T00:00:00Z', false], ['yesterday', false], [undefined, false]]) {
+            const temp = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'supervisor-recent-'));
+            fs.mkdirSync(`${temp}/previous-health`);
+            fs.writeFileSync(`${temp}/previous-health/health.json`, 'old');
+            if (taken !== undefined) fs.writeFileSync(`${temp}/previous-health/taken`, taken);
+            const env = { ...process.env, RUNNER_TEMP: temp, GITHUB_OUTPUT: `${temp}/output`, GITHUB_STEP_SUMMARY: `${temp}/summary` };
+            execFileSync('bash', ['-eo', 'pipefail', '-c', recentRun], { cwd: temp, env });
+            const output = fs.existsSync(env.GITHUB_OUTPUT) ? fs.readFileSync(env.GITHUB_OUTPUT, 'utf8') : '';
+            assert.equal(output, reused ? `taken=${taken}\n` : '', taken);
+            assert.equal(fs.existsSync(`${temp}/health.json`), reused, taken);
+            fs.rmSync(temp, { recursive: true });
+          }
+          for (const [name, taken, expected] of [['Read-only health snapshot', '', true], ['Read-only health snapshot', at(5), false],
+            ['Save health report', at(5), false], ['Save chat report', at(5), true]]) {
+            const context = { inputs: { session: true }, cancelled: () => false, hashFiles: () => 'hash',
+              steps: { due: { outputs: { health: 'true' } }, recent: { outputs: { taken } } } };
+            assert.equal(Boolean(runInNewContext(/if: \$\{\{ (.*?) \}\}/.exec(block(name))[1], context)), expected, `${name} ${taken}`);
+          }
+
           // Execute the compose step and verify its argv, including argument boundaries.
           const compose = workflow.split('      - name: Supervisor profile and operator request\n')[1];
           const chat = /^          CHAT: \$\{\{ (.*?) \}\}$/m.exec(compose)?.[1];
           const composeRun = /^        run: \|\n((?: {10}.*\n)+)/m.exec(compose)[1].replace(/^ {10}/gm, '');
           const bin = `${sessionDir}/agent-board/bin`;
           fs.mkdirSync(bin, { recursive: true });
-          fs.writeFileSync(`${bin}/agent-board`, '#!/bin/bash\nprintf "%s\\0" "$@"\n', { mode: 0o700 });
-          for (const outcome of ['skipped', 'success', 'failure']) {
-            const env = { PATH: process.env.PATH, RUNNER_TEMP: sessionDir, TASK: 'Fixture sweep.', PROMPT: 'Hello, operator.',
-              GITHUB_EVENT_PATH: `${sessionDir}/event file.json`, GITHUB_OUTPUT: `${sessionDir}/compose-output` };
+          // With the note, NOTE_TOO_LONG makes the composer drop the report or fail, as at its limit.
+          fs.writeFileSync(`${bin}/agent-board`, '#!/bin/bash\nargs=("$@")\nif [[ $* == *"not new"* ]]; then\n  [[ $NOTE_TOO_LONG != fail ]] || exit 1\n'
+            + '  [[ $NOTE_TOO_LONG != drop ]] || args[7]=${args[7]%Fixture sweep.}\nfi\nprintf "%s\\x1f" "${args[@]}"\n', { mode: 0o700 });
+          for (const [outcome, taken = '', tooLong] of [['skipped'], ['success'], ['failure'], ['success', '2026-12-17T18:40:00Z'],
+            ['success', '2026-12-17T18:40:00Z', 'drop'], ['failure', '2026-12-17T18:40:00Z', 'fail']]) {
+            const env = { PATH: process.env.PATH, RUNNER_TEMP: sessionDir, TASK: 'Fixture sweep.', PROMPT: 'Hello, operator.', NOTE_TOO_LONG: tooLong ?? '',
+              GITHUB_EVENT_PATH: `${sessionDir}/event file.json`, GITHUB_OUTPUT: `${sessionDir}/compose-output`,
+              TAKEN: runInNewContext(/^          TAKEN: \$\{\{ (.*?) \}\}$/m.exec(compose)[1], { steps: { recent: { outputs: { taken } } } }) };
             if (chat) env.CHAT = runInNewContext(chat, { steps: { session: { outcome } } });
             fs.writeFileSync(env.GITHUB_OUTPUT, '');
             execFileSync('bash', ['-eo', 'pipefail', '-c', composeRun], { env });
+            const report = taken && !tooLong ? `This session's health report is not new: an earlier pass took it at ${taken}.\n\n${env.TASK}` : env.TASK;
             const task = outcome === 'success'
-              ? `In chat, hand back no supervisor requests unless the operator asks for work that needs them.\n\n${env.TASK}` : env.TASK;
-            assert.deepEqual(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8').split('\0'), [
+              ? `In chat, hand back no supervisor requests unless the operator asks for work that needs them.\n\n${report}` : report;
+            assert.deepEqual(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8').split('\x1f'), [
               'supervise', 'compose', '--config', '.github/poll/agent-board.json', '--supervisor-config', '.github/supervisor/config.json',
-              '--task', task, '--prompt', env.PROMPT, '--event', env.GITHUB_EVENT_PATH, ...(outcome === 'success' ? ['--chat'] : []), '',
-            ], outcome);
+              '--task', task, '--prompt', env.PROMPT, '--event', env.GITHUB_EVENT_PATH, ...(outcome === 'success' ? ['--chat'] : []), '\n',
+            ], `${outcome} ${tooLong}`);
           }
 
           const script = /python3 - <<'PY'\n([^]*?)          PY/.exec(execute)[1].replace(/^ {10}/gm, '');
