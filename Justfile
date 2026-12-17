@@ -1478,7 +1478,6 @@ test-supervisor-workflow:
     }
     assert.match(workflow, /^ {10}PROMPT: \$\{\{ inputs\.prompt \|\| \(inputs\.session && 'session' \|\| \(inputs\.bootstrap && 'bootstrap' \|\| ''\)\) \}\}$/m);
     assert.match(workflow, /^ {6}session: \$\{\{ needs\.health\.outputs\.session == 'true' \}\}\n {6}idle-minutes: \$\{\{ needs\.health\.outputs\.idle \}\}$/m);
-    assert.match(workflow, /"idle=\\\(\.idleMinutes\)"' \.github\/agentic-job\/session\.json/);
     eval(/name: Test supervisor artifact hand-back\n +shell: node \{0\}\n +run: \|\n((?: {10}.*\n|\n)+)/.exec(fs.readFileSync('.github/workflows/ci.yml', 'utf8'))[1]);
 
 # The needs-you publication the pin's approval-preserving fit (agent-board#722)

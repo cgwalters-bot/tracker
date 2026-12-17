@@ -29,9 +29,9 @@ on:
         type: string
         default: ''
       # The supervisor's own run, kept up for the operator's prompts over the
-      # tailnet after its first turn, with session.json's idle timeout.
+      # tailnet after its first turn, until it idles for idle-minutes.
       session:
-        description: Run the agent as an interactive session
+        description: Run the agent as an interactive session, whose chat is public
         type: boolean
         default: false
       pool:
@@ -39,6 +39,10 @@ on:
         type: choice
         options: [claude, openai, mistral]
         default: claude
+      idle-minutes:
+        description: Idle timeout, 1 to 60 minutes, for a session only; empty uses session.json
+        type: string
+        default: ''
       # The operator's start or recovery of SUPERVISOR_HANDBACK=artifact; it
       # runs neither the agent nor the executor.
       bootstrap:
@@ -195,16 +199,6 @@ jobs:
             --config .github/poll/agent-board.json --supervisor-config .github/supervisor/config.json \
             --usage-config .github/usage/config.json --previous "$RUNNER_TEMP/previous-health/health.json" \
             | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # Without a report, nothing: the next run looks back to the last one
-        # that has it, and its times, so a failed pass records no sweep.
-        if: ${{ !cancelled() && steps.due.outputs.health == 'true' && hashFiles('health.json') != '' }}
-        with:
-          name: supervisor-health
-          path: |
-            health.json
-            times.json
-          retention-days: 2
       # Off unless agent.skipUnchangedFailures: a pass whose failures all
       # failed in the previous report leaves them to the sweep (#804).
       - name: Whether a check newly fails
@@ -233,6 +227,33 @@ jobs:
           "$RUNNER_TEMP/agent-board/bin/agent-board" supervise trigger \
             --config .github/poll/agent-board.json --supervisor-config .github/supervisor/config.json \
             --pools .github/agentic-job/pools.json ${DAILY:+"$DAILY"} >> "$GITHUB_OUTPUT"
+      # A session, or a due sweep the trigger declines, keeps the previous sweep
+      # time. A failed lookup or overlapping passes may keep an older one or
+      # none: one extra sweep, never a missed one.
+      - name: Keep the previous sweep time
+        if: ${{ !cancelled() && steps.due.outputs.daily == 'true' && (inputs.session || steps.trigger.outputs.act != 'true') }}
+        run: |
+          if [[ -f $RUNNER_TEMP/previous-health/times.json ]]; then cp "$RUNNER_TEMP/previous-health/times.json" times.json; else rm -f times.json; fi
+      # Without a report, nothing: the next run looks back to the last one
+      # that has it, and its times, so a failed pass records no sweep. Uploaded
+      # before the agent job starts, so the name is always this job's.
+      - name: Save health report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.due.outputs.health == 'true' && hashFiles('health.json') != '' }}
+        with:
+          name: supervisor-health
+          path: |
+            health.json
+            times.json
+          retention-days: 2
+      # The pinned chat composer points to this name when it omits the report.
+      - name: Save chat report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ inputs.session && !cancelled() && steps.due.outputs.health == 'true' && hashFiles('health.json') != '' }}
+        with:
+          name: health-report
+          path: health.json
+          retention-days: 2
       # Operator comments also reach an active agent through watch-item; a
       # prompt has no other way in, so its operator must see it was dropped.
       - name: Fail a manual prompt the trigger declined
@@ -241,18 +262,32 @@ jobs:
           echo "::error::The trigger declined this prompt or session, most likely because another supervisor agent run is active. Repeat it when that run ends."
           exit 1
       # The pool and the publication issue come from trusted files, as
-      # session.yml's do; the dispatcher picks only a pool name.
+      # session.yml's do; the dispatcher picks only a pool name and an idle
+      # timeout within the bounds `supervise session` holds session.yml to.
       - name: Session settings
         id: session
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.session && steps.trigger.outputs.act == 'true' && (vars.SUPERVISOR == 'preview' || vars.SUPERVISOR == 'apply') }}
         timeout-minutes: 1
         env:
           POOL: ${{ inputs.pool }}
+          IDLE: ${{ inputs.idle-minutes }}
+          ARTIFACT_HANDBACK: ${{ vars.SUPERVISOR_HANDBACK == 'artifact' }}
         run: |
+          if [[ $ARTIFACT_HANDBACK == true ]]; then
+            echo '::error::Supervisor sessions are not supported with SUPERVISOR_HANDBACK=artifact'
+            exit 1
+          fi
           jq -e --arg repo "$GITHUB_REPOSITORY" '.enabled == true and .repository == $repo' .github/agentic-job/session.json > /dev/null ||
             { echo "::error::session.json does not enable sessions publishing on $GITHUB_REPOSITORY"; exit 1; }
-          jq -r '"repo=\(.repository)", "issue=\(.issue)", "idle=\(.idleMinutes)"' .github/agentic-job/session.json >> "$GITHUB_OUTPUT"
+          idle=${IDLE:-$(jq -r .idleMinutes .github/agentic-job/session.json)}
+          if [[ ! $idle =~ ^[1-9][0-9]?$ ]] || (( idle > 60 )); then
+            echo '::error::the idle timeout must be 1 to 60 minutes'
+            exit 1
+          fi
+          jq -r --arg idle "$idle" '"repo=\(.repository)", "issue=\(.issue)", "idle=\($idle)"' .github/agentic-job/session.json >> "$GITHUB_OUTPUT"
           jq -r --arg pool "$POOL" '(.[$pool] // error("pools.json has no pool \($pool)")) | "agent=\(.agent)", "model=\(.model)", "budget=\(.budget)"' .github/agentic-job/pools.json >> "$GITHUB_OUTPUT"
+          echo "**This session's chat is public.** Write nothing in it that may not be published." >> "$GITHUB_STEP_SUMMARY"
+      # Only sessions wait for the operator to ask for a sweep.
       - name: Supervisor profile and operator request
         id: compose
         if: ${{ steps.trigger.outputs.act == 'true' && (vars.SUPERVISOR == 'preview' || vars.SUPERVISOR == 'apply') }}
@@ -261,10 +296,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TASK: ${{ steps.trigger.outputs.task }}
           PROMPT: ${{ inputs.prompt }}
+          CHAT: ${{ steps.session.outcome == 'success' && '--chat' || '' }}
         run: |
+          # The sweep profile requires a hand-back; a greeting is not a sweep.
+          if [[ -n $CHAT ]]; then
+            TASK=$'In chat, hand back no supervisor requests unless the operator asks for work that needs them.\n\n'"$TASK"
+          fi
           "$RUNNER_TEMP/agent-board/bin/agent-board" supervise compose \
             --config .github/poll/agent-board.json --supervisor-config .github/supervisor/config.json \
-            --task "$TASK" --prompt "$PROMPT" --event "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
+            --task "$TASK" --prompt "$PROMPT" --event "$GITHUB_EVENT_PATH" ${CHAT:+"$CHAT"} >> "$GITHUB_OUTPUT"
 
   # The agent: a research run of the shared wrapper on the requests issue,
   # whose one checked add_comment carries the typed requests. Its token is
@@ -301,7 +341,7 @@ jobs:
   # issue; the control app's chat pane looks for it on session.json's issue,
   # in a comment by github-actions[bot] with this run's URL, as session.yml's
   # wrapper posts it. The address is the wrapper's: its agent job joins the
-  # tailnet as agentic-job-RUN-ATTEMPT.
+  # tailnet as agentic-job-RUN-ATTEMPT-agent.
   session-endpoint:
     needs: health
     if: ${{ needs.health.outputs.session == 'true' }}
@@ -319,8 +359,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           [[ -n $DOMAIN ]] || { echo '::error::a session needs the variable TAILNET_DOMAIN'; exit 1; }
-          endpoint="wss://agentic-job-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.$DOMAIN/"
-          gh issue comment "$ISSUE" --repo "$REPO" --body "⏳ [$GITHUB_WORKFLOW]($RUN_URL) is running. Session: after the task's turn the operator attaches at \`$endpoint\`, once the agent job's summary shows it served."
+          endpoint="wss://agentic-job-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-agent.$DOMAIN/"
+          gh issue comment "$ISSUE" --repo "$REPO" --body "⏳ [$GITHUB_WORKFLOW]($RUN_URL) is running. Session: after the task's turn the operator attaches at \`$endpoint\`, once the agent job's summary shows it served. **This chat is public:** write nothing in it that may not be published."
 
   # Runs no agent-produced code: it parses the requests as data. A bootstrap,
   # which the health job admits, has no agent and waits on none.

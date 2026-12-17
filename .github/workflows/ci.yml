@@ -1175,6 +1175,90 @@ jobs:
             ['workflow_dispatch', { bootstrap: false }, false], ['schedule', {}, false], ['issue_comment', {}, false]]) {
             assert.equal(Boolean(runInNewContext(bootstrap, { github: { event_name }, inputs })), expected, event_name);
           }
+          // A session must use comment hand-back, and its idle timeout is 1 to 60 minutes.
+          const settings = /- name: Session settings\n[^]*?\n        run: \|\n((?: {10}.*\n)+)/.exec(workflow)[1].replace(/^ {10}/gm, '');
+          const session = JSON.parse(fs.readFileSync('.github/agentic-job/session.json', 'utf8'));
+          const sessionDir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'supervisor-session-'));
+          for (const [idle, expected, artifact = 'false'] of [
+            ['', undefined, 'true'], ['', session.idleMinutes], ['1', 1], ['60', 60], ['0'], ['61'], ['07'], ['1x'], ['1\n2'],
+          ]) {
+            const env = { ...process.env, GITHUB_REPOSITORY: session.repository, POOL: 'claude', IDLE: idle,
+              ARTIFACT_HANDBACK: artifact,
+              GITHUB_OUTPUT: `${sessionDir}/output`, GITHUB_STEP_SUMMARY: `${sessionDir}/summary` };
+            fs.writeFileSync(env.GITHUB_OUTPUT, '');
+            fs.rmSync(env.GITHUB_STEP_SUMMARY, { force: true });
+            const result = spawnSync('bash', ['-eo', 'pipefail', '-c', settings], { env, encoding: 'utf8' });
+            if (artifact === 'true') {
+              assert.equal(result.status, 1, 'artifact hand-back must refuse a session');
+              assert.match(result.stdout, /::error::.*SUPERVISOR_HANDBACK=artifact/);
+              assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), '');
+              assert.ok(!fs.existsSync(env.GITHUB_STEP_SUMMARY));
+              continue;
+            }
+            assert.equal(result.status === 0, expected !== undefined, idle);
+            if (expected) {
+              assert.match(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), new RegExp(`^idle=${expected}$`, 'm'));
+              assert.match(fs.readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /This session's chat is public/);
+            }
+          }
+
+          // Replay passes through the one supervisor-health artifact, which the
+          // health job uploads before any agent starts: every pass keeps its
+          // snapshot, and only a sweep an agent starts moves the sweep time.
+          const block = name => workflow.split(`      - name: ${name}\n`)[1].split(/\n      (?:-|#)|\n  # /)[0];
+          const order = ['Whether the agent runs', 'Keep the previous sweep time', 'Save health report'].map(name => workflow.indexOf(`      - name: ${name}\n`));
+          assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2] && order[2] < workflow.indexOf('\n  agent:\n'));
+          assert.match(block('Previous health report'), /--artifact supervisor-health [^]*?--destination "\$RUNNER_TEMP\/previous-health" >> "\$GITHUB_OUTPUT"/);
+          assert.match(block('Whether a pass is due'), /READ: \$\{\{ steps\.previous\.outputs\.read \}\}[^]*?\$\{READ:\+--previous "\$RUNNER_TEMP\/previous-health\/times\.json"\}/);
+          assert.match(block('Save health report'), /name: supervisor-health\n +path: \|\n +health\.json\n +times\.json\n/);
+          const keepIf = /if: \$\{\{ (.*?) \}\}/.exec(block('Keep the previous sweep time'))[1];
+          const keepRun = /run: \|\n([^]*)/.exec(block('Keep the previous sweep time'))[1].replace(/^ {10}/gm, '');
+          const saveIf = /if: \$\{\{ (.*?) \}\}/.exec(block('Save health report'))[1];
+          const pass = (previous, { daily, act, session = false }) => {
+            const temp = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'supervisor-pass-'));
+            fs.mkdirSync(`${temp}/previous-health`);
+            for (const [file, value] of Object.entries(previous)) fs.writeFileSync(`${temp}/previous-health/${file}.json`, value);
+            fs.writeFileSync(`${temp}/health.json`, 'new');
+            // `due` records a due sweep's time and otherwise carries the previous one.
+            const times = daily ? 'now' : previous.times;
+            if (times) fs.writeFileSync(`${temp}/times.json`, times);
+            const context = { inputs: { session }, cancelled: () => false, hashFiles: file => fs.existsSync(`${temp}/${file}`) ? 'hash' : '',
+              steps: { due: { outputs: { health: 'true', daily: String(daily) } }, trigger: { outputs: { act: String(act) } } } };
+            if (runInNewContext(keepIf, context)) execFileSync('bash', ['-eo', 'pipefail', '-c', keepRun], { cwd: temp, env: { ...process.env, RUNNER_TEMP: temp } });
+            assert.ok(runInNewContext(saveIf, context));
+            const artifact = Object.fromEntries(['health', 'times'].filter(file => fs.existsSync(`${temp}/${file}.json`))
+              .map(file => [file, fs.readFileSync(`${temp}/${file}.json`, 'utf8')]));
+            fs.rmSync(temp, { recursive: true });
+            return artifact;
+          };
+          for (const [name, run, times] of [
+            ['ordinary pass', { daily: false, act: true }, 'earlier'],
+            ['admitted sweep', { daily: true, act: true }, 'now'],
+            ['declined sweep', { daily: true, act: false }, 'earlier'],
+            ['session', { daily: true, act: true, session: true }, 'earlier'],
+          ]) assert.deepEqual(pass({ health: 'old', times: 'earlier' }, run), { health: 'new', times }, name);
+          assert.deepEqual(pass({ health: 'old' }, { daily: true, act: false }), { health: 'new' }, 'a declined first sweep records none');
+
+          // Execute the compose step and verify its argv, including argument boundaries.
+          const compose = workflow.split('      - name: Supervisor profile and operator request\n')[1];
+          const chat = /^          CHAT: \$\{\{ (.*?) \}\}$/m.exec(compose)?.[1];
+          const composeRun = /^        run: \|\n((?: {10}.*\n)+)/m.exec(compose)[1].replace(/^ {10}/gm, '');
+          const bin = `${sessionDir}/agent-board/bin`;
+          fs.mkdirSync(bin, { recursive: true });
+          fs.writeFileSync(`${bin}/agent-board`, '#!/bin/bash\nprintf "%s\\0" "$@"\n', { mode: 0o700 });
+          for (const outcome of ['skipped', 'success', 'failure']) {
+            const env = { PATH: process.env.PATH, RUNNER_TEMP: sessionDir, TASK: 'Fixture sweep.', PROMPT: 'Hello, operator.',
+              GITHUB_EVENT_PATH: `${sessionDir}/event file.json`, GITHUB_OUTPUT: `${sessionDir}/compose-output` };
+            if (chat) env.CHAT = runInNewContext(chat, { steps: { session: { outcome } } });
+            fs.writeFileSync(env.GITHUB_OUTPUT, '');
+            execFileSync('bash', ['-eo', 'pipefail', '-c', composeRun], { env });
+            const task = outcome === 'success'
+              ? `In chat, hand back no supervisor requests unless the operator asks for work that needs them.\n\n${env.TASK}` : env.TASK;
+            assert.deepEqual(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8').split('\0'), [
+              'supervise', 'compose', '--config', '.github/poll/agent-board.json', '--supervisor-config', '.github/supervisor/config.json',
+              '--task', task, '--prompt', env.PROMPT, '--event', env.GITHUB_EVENT_PATH, ...(outcome === 'success' ? ['--chat'] : []), '',
+            ], outcome);
+          }
 
           const script = /python3 - <<'PY'\n([^]*?)          PY/.exec(execute)[1].replace(/^ {10}/gm, '');
           const temp = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'supervisor-handback-'));
