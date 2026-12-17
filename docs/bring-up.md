@@ -284,7 +284,8 @@ carries one paragraph on a suspected vulnerability (see
 details, leave it to the operator. The fix and implement profiles exempt a flaw
 that only a cgwalters-forge PR's own unmerged changes introduce and that nothing runs yet
 with real credentials, data or users: they fix it, still
-without publishing how it works. The review lane reads
+without publishing how it works, and give their reviewer the same
+paragraph. The review lane reads
 `workflow/review.md`, not `profiles/review.md`, so it does not get it yet.
 An implement run
 with `claude` or `opencode` also gets agentic-job's skills (its
