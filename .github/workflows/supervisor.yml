@@ -201,11 +201,12 @@ jobs:
         run: |
           "$RUNNER_TEMP/agent-board/bin/agent-board" supervise due --event "$EVENT" --prompt "$PROMPT" \
             ${READ:+--previous "$RUNNER_TEMP/previous-health/times.json"} >> "$GITHUB_OUTPUT"
-      # A session takes the previous pass's report when it is under an hour
-      # old instead of waiting minutes for a snapshot. Its trigger is a daily
-      # one, which refuses an active agent from a live read of the runs, not
-      # from the report; the report only goes into the task, which says when
-      # it was taken. Without a recent one, the session takes a snapshot.
+      # A session takes the previous pass's report when it is under a day old
+      # instead of waiting minutes for a snapshot, as scheduled passes can
+      # start hours late. Its trigger is a daily one, which refuses an active
+      # agent from a live read of the runs, not from the report; the report
+      # only goes into the task, which says when it was taken and to check
+      # live first. Without a recent one, the session takes a snapshot.
       - name: Recent health report for a session
         id: recent
         if: ${{ inputs.session && steps.previous.outputs.read == 'true' }}
@@ -215,7 +216,7 @@ jobs:
           [[ $taken =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ && -f $RUNNER_TEMP/previous-health/health.json ]] || exit 0
           at=$(date -u -d "$taken" +%s 2> /dev/null) || exit 0
           age=$(( $(date -u +%s) - at ))
-          (( age >= 0 && age < 3600 )) || exit 0
+          (( age >= 0 && age < 86400 )) || exit 0
           cp "$RUNNER_TEMP/previous-health/health.json" "$RUNNER_TEMP/previous-health/taken" .
           echo "taken=$taken" >> "$GITHUB_OUTPUT"
           echo "Health report taken at $taken by an earlier pass." >> "$GITHUB_STEP_SUMMARY"
@@ -345,13 +346,11 @@ jobs:
               --config .github/poll/agent-board.json --supervisor-config .github/supervisor/config.json \
               --task "$opening$1" --prompt "$PROMPT" --event "$GITHUB_EVENT_PATH" ${CHAT:+"$CHAT"}
           }
-          composed=$(compose "$TASK")
-          # To fit its limit the composer drops the report or fails, so the
-          # note on a reused report's time stays only if that costs nothing else.
-          note="This session's health report is not new: an earlier pass took it at $TAKEN."$'\n\n'
-          if [[ -n $TAKEN ]] && noted=$(compose "$note$TASK") && (( ${#noted} == ${#composed} + ${#note} )); then
-            composed=$noted
-          fi
+          # A reused report's note follows the report, the task's last block: to
+          # fit its limit the chat composer cuts the task from the report on, so
+          # the note leaves with the report and never without it.
+          note=$'\n\n'"The health report above is not new: an earlier pass took it at $TAKEN. States may have changed since, so check live before acting on anything in it."
+          composed=$(compose "$TASK${TAKEN:+$note}")
           printf '%s\n' "$composed" >> "$GITHUB_OUTPUT"
 
   # The agent: a research run of the shared wrapper on the requests issue,

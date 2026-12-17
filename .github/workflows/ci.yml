@@ -1237,13 +1237,13 @@ jobs:
           ]) assert.deepEqual(pass({ health: 'old', times: 'earlier' }, run), { health: 'new', times }, name);
           assert.deepEqual(pass({ health: 'old' }, { daily: true, act: false }), { health: 'new' }, 'a declined first sweep records none');
 
-          // A session reuses a report taken under an hour ago, skips the
+          // A session reuses a report taken under a day ago, skips the
           // snapshot and does not save that report as a new pass's.
           const steps = ['Recent health report for a session', 'Read-only health snapshot', 'Supervisor profile and operator request'].map(name => workflow.indexOf(`      - name: ${name}\n`));
           assert.ok(steps[0] >= 0 && steps[0] < steps[1] && steps[1] < steps[2]);
           const recentRun = /run: \|\n([^]*)/.exec(block('Recent health report for a session'))[1].replace(/^ {10}/gm, '');
           const at = minutes => new Date(Date.now() - minutes * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
-          for (const [taken, reused] of [[at(5), true], [at(59), true], [at(61), false], [at(-5), false], ['2026-13-45T00:00:00Z', false], ['yesterday', false], [undefined, false]]) {
+          for (const [taken, reused] of [[at(5), true], [at(23 * 60), true], [at(25 * 60), false], [at(-5), false], ['2026-13-45T00:00:00Z', false], ['yesterday', false], [undefined, false]]) {
             const temp = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'supervisor-recent-'));
             fs.mkdirSync(`${temp}/previous-health`);
             fs.writeFileSync(`${temp}/previous-health/health.json`, 'old');
@@ -1268,24 +1268,22 @@ jobs:
           const composeRun = /^        run: \|\n((?: {10}.*\n)+)/m.exec(compose)[1].replace(/^ {10}/gm, '');
           const bin = `${sessionDir}/agent-board/bin`;
           fs.mkdirSync(bin, { recursive: true });
-          // With the note, NOTE_TOO_LONG makes the composer drop the report or fail, as at its limit.
-          fs.writeFileSync(`${bin}/agent-board`, '#!/bin/bash\nargs=("$@")\nif [[ $* == *"not new"* ]]; then\n  [[ $NOTE_TOO_LONG != fail ]] || exit 1\n'
-            + '  [[ $NOTE_TOO_LONG != drop ]] || args[7]=${args[7]%Fixture sweep.}\nfi\nprintf "%s\\x1f" "${args[@]}"\n', { mode: 0o700 });
-          for (const [outcome, taken = '', tooLong] of [['skipped'], ['success'], ['failure'], ['success', '2026-12-17T18:40:00Z'],
-            ['success', '2026-12-17T18:40:00Z', 'drop'], ['failure', '2026-12-17T18:40:00Z', 'fail']]) {
-            const env = { PATH: process.env.PATH, RUNNER_TEMP: sessionDir, TASK: 'Fixture sweep.', PROMPT: 'Hello, operator.', NOTE_TOO_LONG: tooLong ?? '',
+          fs.writeFileSync(`${bin}/agent-board`, '#!/bin/bash\nprintf "%s\\x1f" "$@"\n', { mode: 0o700 });
+          const note = /^          note=\$'\\n\\n'"(.*)"$/m.exec(compose)[1];
+          for (const [outcome, taken = ''] of [['skipped'], ['success'], ['failure'], ['success', '2026-12-17T18:40:00Z'], ['failure', '2026-12-17T18:40:00Z']]) {
+            const env = { PATH: process.env.PATH, RUNNER_TEMP: sessionDir, TASK: 'Fixture sweep.', PROMPT: 'Hello, operator.',
               GITHUB_EVENT_PATH: `${sessionDir}/event file.json`, GITHUB_OUTPUT: `${sessionDir}/compose-output`,
               TAKEN: runInNewContext(/^          TAKEN: \$\{\{ (.*?) \}\}$/m.exec(compose)[1], { steps: { recent: { outputs: { taken } } } }) };
             if (chat) env.CHAT = runInNewContext(chat, { steps: { session: { outcome } } });
             fs.writeFileSync(env.GITHUB_OUTPUT, '');
             execFileSync('bash', ['-eo', 'pipefail', '-c', composeRun], { env });
-            const report = taken && !tooLong ? `This session's health report is not new: an earlier pass took it at ${taken}.\n\n${env.TASK}` : env.TASK;
+            const report = env.TASK + (taken ? `\n\n${note.replace('$TAKEN', taken)}` : '');
             const task = outcome === 'success'
               ? `In chat, hand back no supervisor requests unless the operator asks for work that needs them.\n\n${report}` : report;
             assert.deepEqual(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8').split('\x1f'), [
               'supervise', 'compose', '--config', '.github/poll/agent-board.json', '--supervisor-config', '.github/supervisor/config.json',
               '--task', task, '--prompt', env.PROMPT, '--event', env.GITHUB_EVENT_PATH, ...(outcome === 'success' ? ['--chat'] : []), '\n',
-            ], `${outcome} ${tooLong}`);
+            ], `${outcome} ${taken}`);
           }
 
           const script = /python3 - <<'PY'\n([^]*?)          PY/.exec(execute)[1].replace(/^ {10}/gm, '');
