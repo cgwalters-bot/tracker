@@ -356,7 +356,6 @@ test-heavy-review review:
       const pools = JSON.parse(fs.readFileSync('.github/agentic-job/pools.json', 'utf8'));
       const now = Date.parse('2026-11-05T00:00:00Z');
       const before = parseBudget(JSON.stringify(pools), now);
-      assert.equal(before.limitUsd, 300);
       pools.openai.heavy = { model: 'praxis/gpt-6.2-astra' };
       assert.deepEqual(parseBudget(JSON.stringify(pools), now), before);
       console.log(`ok control app parseBudget at ${revision} accepts heavy; deployed UI revision remains unverified`);

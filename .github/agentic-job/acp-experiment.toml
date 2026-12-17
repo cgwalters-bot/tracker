@@ -134,10 +134,7 @@ trailers = ["Assisted-by: https://github.com/cgwalters/cgwalters#llms"]
 
 # The experiment's own tables; everything above is hosted.toml's.
 
-# The mistral pool's agent and model (pools.json). agentic-job v0.5.0's
-# `sandbox setup` installs Vibe only when the main agent is vibe, so a child
-# under claude or opencode finds none: until upstream installs it for
-# `[child-agent]` too, only the mistral pool's runs can start it.
+# The experiment selects its child agent and model independently of the pool.
 [child-agent]
 name = "vibe"
 model = "zai-glm-5-3"

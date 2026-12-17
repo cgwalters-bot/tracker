@@ -37,7 +37,7 @@ on:
       pool:
         description: Inference pool from pools.json, for a session only
         type: choice
-        options: [claude, openai, mistral]
+        options: [claude, openai]
         default: claude
       idle-minutes:
         description: Idle timeout, 1 to 60 minutes, for a session only; empty uses session.json

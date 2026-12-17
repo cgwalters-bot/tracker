@@ -545,10 +545,10 @@ jobs:
           [[ "$KIND" =~ ^[a-z]+$ && -s "$profile" ]] ||
             { echo "::error::no profile for kind '${KIND}' (${profile})"; exit 1; }
           # profiles/implement.md says "Use the implement skill" and leaves
-          # the procedure to it. An agent without skills (vibe, from the
-          # mistral pool) would get no procedure at all, so it gets
+          # the procedure to it. An agent without skills (such as vibe)
+          # would get no procedure at all, so it gets
           # KIND-full.md, the procedure spelled out, self-review included,
-          # where one exists (#524, #543). Fix has no skill yet and no -full
+          # where one exists (#543). Fix has no skill yet and no -full
           # file; its one profile spells the procedure out.
           if [[ "$SKILLED" != true && -s "${profile%.md}-full.md" ]]; then
             profile="${profile%.md}-full.md"
