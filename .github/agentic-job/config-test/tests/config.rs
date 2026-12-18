@@ -208,7 +208,7 @@ const KINDS: [&str; 6] = ["implement", "fix", "triage", "research", "session", "
 
 // Run the shipped workflow code with only the API transport replaced.
 #[test]
-fn midstream_sync_only_fast_forwards_and_reports_every_refusal() {
+fn midstream_sync_fast_forwards_and_creates_only_missing_tags() {
     let workflow = read("../workflows/midstream-sync.yml");
     assert!(workflow.contains("cron: '19 * * * *'"));
     assert!(workflow.contains("  workflow_dispatch:\n"));
@@ -226,6 +226,9 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const script = require('node:fs').readFileSync(0, 'utf8');
 const old = 'a'.repeat(40), target = 'b'.repeat(40);
+const annotated = 'c'.repeat(40);
+const tag = (name, oid = target) => ({ name, target: { oid } });
+const tagRefs = 'repos/cgwalters-forge/ok/git/refs';
  const workflows = [
    { path: '.github/workflows/tests.yml', state: 'disabled_manually' },
    { path: '.github/workflows/release.yml', state: 'active' },
@@ -233,10 +236,11 @@ const old = 'a'.repeat(40), target = 'b'.repeat(40);
    { path: 'dynamic/github-code-scanning/codeql', state: 'active' },
  ];
  function run(mode) {
-   let writes = [], reads = [], calls = 0, summary = '', log = '', now = 0;
+    let writes = [], reads = [], tagCalls = [], tagWrites = [], calls = 0, summary = '', log = '', now = 0;
    const refs = new Map();
-   const process = { env: { GITHUB_STEP_SUMMARY: 'summary', MIDSTREAM_CI: mode.startsWith('ci') ? 'enabled' : undefined }, exitCode: 0 };
-   const names = mode === 'multiple' ? ['blocked', 'ok'] : mode === 'ci-budget' ? ['ok', 'later'] : ['ok'];
+    const process = { env: { GITHUB_STEP_SUMMARY: 'summary', MIDSTREAM_CI: mode.startsWith('ci') ? 'enabled' : undefined,
+      MIDSTREAM_TAGS: mode.startsWith('tags') ? 'enabled' : undefined }, exitCode: 0 };
+    const names = mode === 'multiple' ? ['blocked', 'ok'] : ['ci-budget', 'tags-deadline'].includes(mode) ? ['ok', 'later'] : ['ok'];
   const rows = names.map(name => ({ full_name: `cgwalters-forge/${name}`, topics: ['bot-midstream'] }));
   rows.push({ full_name: 'cgwalters-forge/not-midstream', topics: [] });
   rows.push({ full_name: 'cgwalters-forge/not-fork', topics: ['bot-midstream'] });
@@ -255,10 +259,44 @@ const old = 'a'.repeat(40), target = 'b'.repeat(40);
        return JSON.stringify({ total_count: mode === 'ci-overflow' ? 101 : rows.length, workflows: rows });
      }
      assert.equal(command, 'gh');
-     assert.deepEqual(Array.from(args.slice(0, 3)), ['api', '--hostname', 'github.com']);
-     const path = args[3];
-     if (!path.includes('/git/refs/heads/')) {
-       assert.equal(args.length, 4, 'only default-branch ref updates may write');
+      assert.deepEqual(Array.from(args.slice(0, 3)), ['api', '--hostname', 'github.com']);
+      const path = args[3];
+      if (path === 'graphql') {
+        assert.deepEqual(Array.from(args.slice(4)), ['--method', 'POST', '--input', '-']);
+        const { variables: { owner, name, cursor } } = JSON.parse(options.input);
+        tagCalls.push([owner, name, cursor]);
+        assert.equal(refs.size, mode === 'tags-equal' ? 0 : names.length, 'branch syncs finish before tag requests');
+        if (mode === 'tags-deadline') now += 90000;
+        const upstream = owner === 'upstream';
+        assert.equal(name, upstream ? 'project' : 'ok');
+        if (mode === 'tags-output') {
+          const page = Number(cursor ?? 0);
+          const nodes = page < 12 ? Array.from({ length: 100 }, (_, i) => tag(`${'v'.repeat(220)}-${page}-${i}`, upstream ? target : old)) :
+            upstream ? [tag('missing')] : [];
+          return JSON.stringify({ data: { repository: { visibility: 'PUBLIC', refs: {
+            nodes, pageInfo: { hasNextPage: page < 12, endCursor: String(page + 1) },
+          } } } });
+        }
+        const many = mode === 'tags-budget';
+        const nodes = !upstream ? (many ? [] : [tag('equal'), tag('different', old), tag('fork-only')]) :
+          many ? Array.from({ length: cursor ? 60 : 100 }, (_, i) => tag(`v${i + (cursor ? 100 : 0)}`)) :
+          cursor ? [tag('release/v2', annotated), ...(mode === 'tags-race' ? [tag('release/v3')] : [])] :
+          [tag('equal'), tag('different')];
+        const next = upstream && !cursor;
+        return JSON.stringify({ data: { repository: { visibility: mode === 'tags-private' ? 'PRIVATE' : 'PUBLIC',
+          refs: { nodes, pageInfo: { hasNextPage: next, endCursor: next ? 'next' : null } } } } });
+      }
+      if (path === tagRefs) {
+        assert.deepEqual(Array.from(args.slice(4)), ['--method', 'POST', '--input', '-']);
+        const body = JSON.parse(options.input);
+        tagWrites.push(body);
+        if (mode === 'tags-race' && tagWrites.length === 1) {
+          const error = Error('refused'); error.stderr = 'HTTP 422\nraw tag response'; throw error;
+        }
+        return '{}';
+      }
+      if (!path.includes('/git/refs/heads/')) {
+        assert.equal(args.length, 4, 'unexpected write');
        assert.equal(options.input, undefined);
        reads.push(path);
      }
@@ -279,7 +317,7 @@ const old = 'a'.repeat(40), target = 'b'.repeat(40);
        result = { full_name: path.slice(6), fork: true, visibility: 'public', topics: ['bot-midstream'], custom_properties: { origin: 'fork' },
         default_branch: 'forge/main', parent: { full_name: 'upstream/project' } };
       if (mode === 'missing-parent') delete result.parent;
-       if (mode === 'archived') result.archived = true;
+       if (mode === 'archived' || (mode === 'tags-readmission' && reads.filter(endpoint => endpoint === path).length > 1)) result.archived = true;
        if (mode.endsWith('changed-metadata')) result.custom_properties.origin = 'native';
        if (mode === 'ci-opted-out' && reads.filter(endpoint => endpoint === path).length > 1) result.topics = [];
        if (reads.filter(endpoint => endpoint === path).length > 1) {
@@ -291,13 +329,13 @@ const old = 'a'.repeat(40), target = 'b'.repeat(40);
       assert.deepEqual(body, { sha: target, force: false });
       assert.deepEqual(Array.from(args.slice(4)), ['--method', 'PATCH', '--input', '-']);
       writes.push(path);
-      if (['diverged', 'ci-diverged', 'protected', 'multiple'].includes(mode) && (mode !== 'multiple' || path.includes('/blocked/'))) {
+       if (['diverged', 'ci-diverged', 'protected', 'multiple', 'tags-diverged'].includes(mode) && (mode !== 'multiple' || path.includes('/blocked/'))) {
         const error = Error('refused'); error.stderr = 'HTTP 422'; throw error;
       }
        const sha = mode === 'race' ? old : target;
        refs.set(path.replace('/git/refs/', '/git/ref/'), sha);
        result = { object: { sha } };
-     } else if (path.includes('/git/ref/heads/forge/main')) result = { object: { sha: mode === 'equal' ? target : refs.get(path) ?? old } };
+      } else if (path.includes('/git/ref/heads/forge/main')) result = { object: { sha: ['equal', 'tags-equal'].includes(mode) ? target : refs.get(path) ?? old } };
     else throw Error(`unexpected endpoint: ${path}`);
     return JSON.stringify(result);
   };
@@ -307,7 +345,41 @@ const old = 'a'.repeat(40), target = 'b'.repeat(40);
     throw Error(name);
    }, process, console: { log(text) { log += text; } }, Buffer, Date: { now: () => now } });
    assert.ok(!reads.some(path => path.startsWith('repos/') && path.includes('/actions/')), 'no PAT workflow reads');
-   return { writes, reads, calls, summary, log, status: process.exitCode };
+    return { writes, reads, tagCalls, tagWrites, calls, summary, log, status: process.exitCode };
+  }
+ for (const mode of ['tags', 'tags-equal', 'tags-private']) {
+   const result = run(mode);
+   assert.equal(result.status, 0, result.summary);
+   assert.ok(result.tagCalls.some(([owner, , cursor]) => owner === 'upstream' && cursor === 'next'));
+   assert.deepEqual(result.tagWrites, [{ ref: 'refs/tags/release/v2', sha: annotated }]);
+   if (mode === 'tags-private') {
+     assert.match(result.summary, /1 non-public tag conflicts/);
+     assert.doesNotMatch(result.summary, /"different"/);
+   } else assert.match(result.summary, /tag "different" differs/);
+   assert.doesNotMatch(result.summary, /tag "equal"|tag "fork-only"/);
+ }
+ {
+   const result = run('tags-output');
+   assert.equal(result.status, 0);
+   assert.match(result.summary, /tag details omitted \(summary size limit\)/);
+   assert.deepEqual(result.tagWrites, [{ ref: 'refs/tags/missing', sha: target }]);
+ }
+ for (const mode of ['tags-diverged', 'tags-readmission', 'tags-deadline', 'tags-race', 'tags-budget']) {
+   const result = run(mode);
+   assert.equal(result.status, 1, result.summary);
+   if (mode === 'tags-budget') {
+     assert.equal(result.tagWrites.length, 146, result.summary); // 150 minus admission and three reads
+     assert.match(result.summary, /request\/deadline budget exhausted/);
+   } else if (mode === 'tags-race') {
+     assert.deepEqual(result.tagWrites, [{ ref: 'refs/tags/release/v2', sha: annotated }, { ref: 'refs/tags/release/v3', sha: target }]);
+     assert.match(result.summary, /TAG SYNC INCOMPLETE — created 1; 1 tag creations failed/);
+     assert.match(result.summary, /GitHub HTTP 422/);
+     assert.doesNotMatch(result.summary, /raw tag response/);
+   } else {
+     assert.deepEqual(result.tagWrites, []);
+     assert.equal(result.tagCalls.length, mode === 'tags-deadline' ? 1 : 0);
+     if (mode === 'tags-deadline') assert.match(result.summary, /later: fast-forwarded/);
+   }
  }
  // Report GitHub's state verbatim without reading files or toggling workflows.
  {
@@ -343,8 +415,9 @@ const old = 'a'.repeat(40), target = 'b'.repeat(40);
  assert.ok(!run('ci-changed-metadata').reads.some(path => path.includes('/actions/')));
 for (const mode of ['normal', 'pages', 'equal']) {
   const result = run(mode);
-  assert.equal(result.status, 0, result.summary);
-   assert.equal(result.writes.length, mode === 'equal' ? 0 : 1);
+   assert.equal(result.status, 0, result.summary);
+    assert.equal(result.writes.length, mode === 'equal' ? 0 : 1);
+    assert.deepEqual(result.tagCalls, []);
    assert.ok(!result.reads.some(path => path.includes('/actions/')));
   assert.ok(result.summary.includes(target));
 }

@@ -24,6 +24,8 @@ jobs:
         shell: node {0}
         env:
           GH_TOKEN: ${{ secrets.CGWALTERS_BOT_PAT }}
+          # A new tag can trigger tag-based CI or publishing on the fork. Opt in explicitly.
+          MIDSTREAM_TAGS: ${{ vars.MIDSTREAM_TAGS }}
           # Unset is off: workflows on the forks are left as they are.
           MIDSTREAM_CI: ${{ vars.MIDSTREAM_CI }}
         run: |
@@ -34,16 +36,17 @@ jobs:
           // The inventory has its own budget and cannot starve sync.
           const newBudget = () => ({ requests: 650, deadline: Date.now() + 360000 });
           let budget = newBudget();
+          class BudgetExhausted extends Error {}
           function requestTimeout() {
             // Bound stalled requests and oversized org censuses, without retries.
             const remaining = budget.deadline - Date.now();
-            if (--budget.requests < 0 || remaining <= 0) throw new Error('request/deadline budget exhausted');
+            if (--budget.requests < 0 || remaining <= 0) throw new BudgetExhausted('request/deadline budget exhausted');
             return Math.min(20000, remaining);
           }
-          function api(path, body) {
+          function api(path, body, method = 'PATCH') {
             const timeout = requestTimeout();
             const args = ['api', '--hostname', 'github.com', path];
-            if (body) args.push('--method', 'PATCH', '--input', '-');
+            if (body) args.push('--method', method, '--input', '-');
             try {
               const out = execFileSync('gh', args, {
                 input: body ? JSON.stringify(body) : undefined, encoding: 'utf8',
@@ -81,6 +84,43 @@ jobs:
             if (fork.archived || fork.disabled) throw new Error('fork is archived or disabled');
             return fork;
           }
+          function tagRefs(repo) {
+            const [owner, name] = repo.split('/');
+            const tags = new Map();
+            let cursor = null, isPublic = true;
+            do {
+              // Read the ref's object, not the peeled commit of an annotated tag.
+              const response = api('graphql', {
+                query: `query($owner: String!, $name: String!, $cursor: String) {
+                  repository(owner: $owner, name: $name) {
+                    visibility
+                    refs(refPrefix: "refs/tags/", first: 100, after: $cursor) {
+                      nodes { name target { oid } }
+                      pageInfo { hasNextPage endCursor }
+                    }
+                  }
+                }`,
+                variables: { owner, name, cursor },
+              }, 'POST');
+              const repository = response?.data?.repository;
+              const { nodes, pageInfo } = repository?.refs ?? {};
+              if (response?.errors?.length || !Array.isArray(nodes) || nodes.length > 100 ||
+                  typeof pageInfo?.hasNextPage !== 'boolean') throw new Error('invalid tag listing');
+              isPublic &&= repository.visibility === 'PUBLIC';
+              for (const node of nodes) {
+                if (typeof node?.name !== 'string' || !node.name || !sha(node.target?.oid) || tags.has(node.name)) {
+                  throw new Error('invalid or repeated tag in listing');
+                }
+                tags.set(node.name, node.target.oid);
+              }
+              const next = pageInfo.hasNextPage ? pageInfo.endCursor : null;
+              if (pageInfo.hasNextPage && (typeof next !== 'string' || !next || next === cursor)) {
+                throw new Error('tag pagination did not advance');
+              }
+              cursor = next;
+            } while (cursor);
+            return { tags, isPublic };
+          }
           // Inventory only: Actions metadata tells us the state, not whether a workflow
           // is safe to run. No files are classified and no workflow is toggled.
           function inventory(name) {
@@ -110,7 +150,7 @@ jobs:
               return `  ${JSON.stringify(row.path)}: ${row.state}`;
             });
           }
-          const results = [], verified = [];
+          const results = [], verified = [], synced = [];
           let failed = false;
           try {
             // Complete discovery before any write. No allowlist or cached membership.
@@ -141,6 +181,7 @@ jobs:
                 const actual = api(path.replace('/git/refs/', '/git/ref/')).object?.sha;
                 if (actual !== target) throw new Error('fork moved during sync; does not match observed upstream');
                 results.push(`${name}: ${current === target ? 'already equal' : 'fast-forwarded'} to ${target}`);
+                synced.push({ name, parent });
               } catch (error) {
                 failed = true;
                 results.push(`${name}: NOT SYNCED — ${error.message} (divergence, protection or API refusal; inspect this fork)`);
@@ -152,12 +193,63 @@ jobs:
           }
           const heading = 'Midstream sync (observed upstream default-branch commits)';
           console.log(`${heading}\n${results.join('\n') || 'No midstream forks found.'}`);
+          // A large tag backlog must not consume the branch census/sync or inventory budget.
+          // Six minutes each for branches and inventory leave room for a 90-second tag phase.
+          const rotated = rows => {
+            const start = rows.length && Math.floor(Date.now() / 3600000) % rows.length;
+            return [...rows.slice(start), ...rows.slice(0, start)];
+          };
+          if (process.env.MIDSTREAM_TAGS === 'enabled') {
+            budget = { requests: 150, deadline: Date.now() + 90000 };
+            // A tag listing must not crowd branch and inventory results out of the 1 MiB summary.
+            let detailBytes = 256 * 1024;
+            for (const { name, parent } of rotated(synced)) {
+              let created = 0, refused = 0, omitted = 0;
+              const detail = message => {
+                const line = `${name}: ${message}`;
+                const bytes = Buffer.byteLength(line) + 1;
+                if (bytes > detailBytes) { omitted++; return; }
+                detailBytes -= bytes;
+                results.push(line);
+              };
+              try {
+                if (admittedFork(name).parent?.full_name !== parent) throw new Error('GitHub parent changed');
+                const upstream = tagRefs(parent), fork = tagRefs(name);
+                let privateConflicts = 0;
+                for (const [tag, oid] of upstream.tags) {
+                  if (!fork.tags.has(tag) || fork.tags.get(tag) === oid) continue;
+                  // Names from non-public listings do not belong in a public summary.
+                  if (!upstream.isPublic || !fork.isPublic) { privateConflicts++; continue; }
+                  detail(`tag ${JSON.stringify(tag)} differs; left unchanged`);
+                }
+                if (privateConflicts) results.push(`${name}: ${privateConflicts} non-public tag conflicts; left unchanged`);
+                for (const [tag, oid] of upstream.tags) {
+                  if (fork.tags.has(tag)) continue;
+                  // The create endpoint refuses an existing ref, including a concurrent creation.
+                  try {
+                    api(`repos/${name}/git/refs`, { ref: `refs/tags/${tag}`, sha: oid }, 'POST');
+                    created++;
+                  } catch (error) {
+                    if (error instanceof BudgetExhausted) throw error;
+                    refused++;
+                    const label = upstream.isPublic && fork.isPublic ? `tag ${JSON.stringify(tag)}` : 'non-public tag';
+                    detail(`${label} creation failed — ${error.message}`);
+                  }
+                }
+                if (refused) throw new Error(`${refused} tag creations failed`);
+                results.push(`${name}: created ${created} upstream tags`);
+              } catch (error) {
+                failed = true;
+                results.push(`${name}: TAG SYNC INCOMPLETE — created ${created}; ${error.message}`);
+              }
+              if (omitted) results.push(`${name}: ${omitted} tag details omitted (summary size limit)`);
+            }
+          }
           if (audit) budget = newBudget();
           // Start at a different fork each hour so a short budget cannot starve the last ones.
-          const start = verified.length && Math.floor(Date.now() / 3600000) % verified.length;
           // Leave room for the sync results below GitHub's 1 MiB step-summary limit.
           let reportBytes = 512 * 1024;
-          for (const name of [...verified.slice(start), ...verified.slice(0, start)]) {
+          for (const name of rotated(verified)) {
             try {
               if (reportBytes <= 0) throw new Error('inventory output limit reached');
               const lines = [`${name} workflows (inventory only):`, ...inventory(name)];
