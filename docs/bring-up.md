@@ -278,15 +278,12 @@ following alone is not approval protection and cannot complete #1237.
 The standing
 instructions for each kind are separate from the brief: `dispatch.yml` puts
 `.github/agentic-job/profiles/KIND.md` before it, so they change by a pull
-request here and a brief says only what this item needs. Every profile
-carries one paragraph on a suspected vulnerability (see
-[triage.md](../.github/agentic-job/profiles/triage.md)): stop, publish no
-details, leave it to the operator. The fix and implement profiles exempt a flaw
-that only a cgwalters-forge PR's own unmerged changes introduce and that nothing runs yet
-with real credentials, data or users: they fix it, still
-without publishing how it works, and give their reviewer the same
-paragraph. The review lane reads
-`workflow/review.md`, not `profiles/review.md`, so it does not get it yet.
+request here and a brief says only what this item needs. After the profile
+it puts the one paragraph every kind but review shares on security findings,
+[security-findings.md](../.github/agentic-job/profiles/security-findings.md): a flaw the change
+introduces is an ordinary bug, and one that already existed is reported
+as a withheld one-liner without stopping the task. The review lane reads
+`workflow/review.md`, not the profiles, so it does not get it yet.
 An implement run
 with `claude` or `opencode` also gets agentic-job's skills (its
 `docs/skills.md`): its implement skill carries the procedure, the
