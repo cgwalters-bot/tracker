@@ -813,6 +813,17 @@ time inside a fifteen-minute job. A truncated or failed census fails without wri
 Upstream movement after observation is picked up next run. No live sync has been
 performed as part of this implementation.
 
+Set the tracker repository variable `MIDSTREAM_TAGS` to `enabled` to also mirror
+upstream tags. Leave it unset until tag-triggered CI and publishing on the forks
+have been reviewed. Tag sync runs after all branch attempts and only for forks
+whose default branch was verified equal. It rechecks admission, pages through
+both tag lists and creates missing refs at the original object (including
+annotated tag objects). It never moves or deletes a fork tag. The summary lists
+conflicting public tags and counts non-public conflicts without naming them.
+The tag phase rotates its starting fork hourly and is limited to 150 requests
+and 90 seconds. Incomplete tag sync fails the job and leaves successful branch
+updates and tag creations in place for the next run.
+
 With the repository variable `MIDSTREAM_CI` also `enabled` (unset is off), the
 same run inventories the workflows registered on each selected public fork. The
 job summary lists their Actions states. Workflow listings are unauthenticated, so
@@ -828,7 +839,8 @@ inventory entries. The starting fork rotates hourly. Incomplete listings or
 read failures are reported and fail the job without undoing successful syncs.
 To sync and inventory now instead of waiting for the hour, run
 `gh workflow run midstream-sync.yml -R cgwalters-forge/tracker`. This can
-fast-forward fork branches, but it does not enable CI or replay old PR events.
+fast-forward fork branches and, when opted in, create tags. It does not enable
+CI or replay old PR events.
 
 Both midstream caller bounds set `[github.outputs] own-branch-repos` to
 `["cgwalters-forge/*"]`, trusting org CI for own-branch pushes without committing
