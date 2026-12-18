@@ -2922,7 +2922,7 @@ fn legacy_epic_idle_triage_hands_back_only_on_the_epic() {
     let similar = format!("{legacy}\nAdditional context.");
     for (kind, pull, task) in [("triage", "false", unrelated), ("triage", "false", similar.as_str()),
         ("triage", "true", legacy), ("triage", "", legacy), ("research", "false", legacy)] {
-        assert_eq!(compose(kind, pull, task), format!("{}\n{task}\n", read(&format!("profiles/{kind}.md"))));
+        assert_eq!(compose(kind, pull, task), format!("{}\n{}\n{task}\n", profile(kind), profile("security-findings")));
     }
     let pass: Value = serde_json::from_str(&read("../pass.json")).unwrap();
     assert_ne!(pass["existingChildPlans"], true);
@@ -3654,7 +3654,7 @@ fn dispatch_pool_selection_gives_an_agent_without_skills_the_full_implement_prof
             true => full.as_str(),
             false => kind,
         };
-        format!("{}\nthe task", profile(name))
+        format!("{}\n{}\nthe task", profile(name), profile("security-findings"))
     };
     // The fallback agent can still lack skills even when no named pool does.
     for skilled in [true, false] {

@@ -566,6 +566,9 @@ jobs:
           {
             echo "task<<${delimiter}"
             cat "$profile"
+            # Every kind shares one paragraph on security findings (#2244).
+            printf '\n'
+            cat .github/agentic-job/profiles/security-findings.md
             printf '\n%s\n' "$TASK"
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
