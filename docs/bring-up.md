@@ -281,12 +281,10 @@ instructions for each kind are separate from the brief: `dispatch.yml` puts
 request here and a brief says only what this item needs. Every profile
 carries one paragraph on a suspected vulnerability (see
 [triage.md](../.github/agentic-job/profiles/triage.md)): stop, publish no
-details, leave it to the operator. The fix and implement profiles exempt a flaw
-that only a cgwalters-forge PR's own unmerged changes introduce and that nothing runs yet
-with real credentials, data or users: they fix it, still
-without publishing how it works, and give their reviewer the same
-paragraph. The review lane reads
-`workflow/review.md`, not `profiles/review.md`, so it does not get it yet.
+details, leave it to the operator. The [fix](../.github/agentic-job/profiles/fix.md)
+and [implement](../.github/agentic-job/profiles/implement.md) profiles have an
+exception for flaws that only our own unmerged changes introduce. The review
+lane reads `workflow/review.md`, not `profiles/review.md`, so it does not get it yet.
 An implement run
 with `claude` or `opencode` also gets agentic-job's skills (its
 `docs/skills.md`): its implement skill carries the procedure, the
