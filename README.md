@@ -49,9 +49,10 @@ The [checklist evaluation scorer](docs/review-checklist/evaluation-scoring.md)
 counts manually adjudicated baseline/checklist findings offline. It provides
 accounting and a matching rubric, not held-out evaluation results.
 
-The [code checklist inputs](docs/review-checklist/code/README.md) freeze the
-corpus split, candidate rule tags and an offline labelling helper. No code
-checklist has been mined yet.
+For code review, read the [core checklist](docs/review-checklist/code/core.md)
+and the appendices relevant to the diff. Each rule links to examples from the
+[frozen training split](docs/review-checklist/code/README.md). Held-out
+evaluation is separate; this checklist does not enable an automated reviewer.
 
 The [offline architecture-review prototype](docs/architecture-review/README.md)
 contains a versioned pattern library and manual review procedure. It has only a

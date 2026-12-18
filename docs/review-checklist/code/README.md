@@ -1,10 +1,20 @@
-# Code review checklist: frozen split and labelling
+# Code review checklist
 
 > This text is LLM generated.
 
-This directory holds the inputs for mining the code style and nit checklist
-([#1231](https://github.com/cgwalters-forge/tracker/issues/1231)). It holds the
-training labels, not the checklist itself.
+Start with [the core checklist](core.md), then read the appendices it links for
+the languages or artifacts in the diff. The [version](VERSION) identifies the
+checklist as a whole, independently of the prose checklist. It is a review aid,
+not an enabled review gate or a held-out evaluation result.
+
+Each rule counts distinct labelled training PRs, not comments or accepted
+suggestions. All 48 candidate tags met the three-PR minimum. Counts refer to
+the tag across the whole split, not a count of PRs written in one language.
+For example, Python has one qualifying tag on seven PRs; that is not evidence
+for a broader Python style guide. Examples paraphrase a reviewed change and
+the operator's requested revision; they do not claim it landed.
+
+## Frozen inputs
 
 - [provenance.json](provenance.json) is the splitter's record of the frozen split
   of [review-corpus-20261120-135903](https://github.com/cgwalters-forge/tracker/releases/tag/review-corpus-20261120-135903):

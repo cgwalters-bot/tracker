@@ -537,9 +537,9 @@ function main(args) {
 
 The `Test review-corpus holdout split` step in `ci.yml` exercises synthetic
 snapshots, the real zstd path, cutoff boundaries, unsorted/case-varied PR identities, all comment kinds,
-checksum/metadata failures, text-free language counts, output isolation and fixed parser bounds. No complete
-corpus was mined for this preparation; #1342's released retry fix and a completed
-backfill still precede #1231, with held-out evaluation separate in #1232.
+checksum/metadata failures, text-free language counts, output isolation and fixed parser bounds.
+The splitter was prepared before the complete backfill used for #1231.
+Held-out evaluation remains separate in #1232.
 
 ## Monthly checklist refresh
 
@@ -554,7 +554,13 @@ Before enabling, review immutable commit/content-hash pins for all three
 artifacts at their versioned home, their development/holdout split, and each
 component's frozen evaluation protocol. Also require retained complete
 checksum-pinned baseline/candidate snapshots and unused feedback-isolated
-samples. The code checklist is not yet present here; prose 0.1.0 has thin
+samples. The [code checklist](review-checklist/code/core.md) now has a
+[VERSION](review-checklist/code/VERSION). To reproduce its baseline, count each
+tag once per distinct PR across the nine [training shards](review-checklist/code/labels/)
+of the [pinned split](review-checklist/code/provenance.json); keep tags on three
+or more PRs and draw examples only from their labelled training comments. Do not
+open held-out feedback for this step. Assembly is not the #1232 evaluation or
+approval to enable refresh. Prose 0.1.0 has thin
 operator evidence and illustrative fixtures, not an evaluation. Architecture
 0.1.0 is a development pilot, not a held-out result. These are not ready-to-use
 refresh prerequisites or approvals.

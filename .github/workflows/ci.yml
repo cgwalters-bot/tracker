@@ -2676,6 +2676,39 @@ jobs:
             assert.ok(taxonomy.has('rust-combinators') && taxonomy.size >= 10);
           });
 
+          test('published checklist counts distinct training PRs and cites labelled examples', () => {
+            const read = name => fs.readFileSync(path.join(dir, name), 'utf8');
+            const evidence = new Map();
+            for (let n = 1; n <= 9; n++) {
+              const fence = read(`labels/${String(n).padStart(3, '0')}.md`).split('```jsonl labels\n')[1].split('\n```')[0];
+              for (const line of fence.split('\n')) {
+                const { pr, tags, examples } = JSON.parse(line);
+                for (const tag of tags) {
+                  if (!evidence.has(tag)) evidence.set(tag, { prs: new Set(), urls: new Set() });
+                  const { prs, urls } = evidence.get(tag);
+                  prs.add(pr);
+                  for (const url of examples[tag] ?? []) urls.add(url);
+                }
+              }
+            }
+            const core = read('core.md');
+            const seen = new Set();
+            for (const page of ['core-examples', 'rust', 'c', 'shell', 'go', 'python', 'docs', 'commit-messages', 'project-specific']) {
+              assert.ok(core.includes(`${page}.md`));
+              for (const entry of read(`${page}.md`).split('\n## ').slice(1)) {
+                const [, tag, count] = /^([\w-]+) \((\d+) PRs\)\n/.exec(entry);
+                assert.ok(!seen.has(tag) && taxonomy.has(tag), tag);
+                seen.add(tag);
+                assert.equal(Number(count), evidence.get(tag).prs.size, tag);
+                const links = [...entry.matchAll(/^- \S[^\n]* → \S[^\n]* \[Review\]\(([^)]+)\)$/gm)].map(m => m[1]);
+                assert.ok(links.length >= 2 && links.length <= 3 && new Set(links).size === links.length, tag);
+                assert.ok(links.every(link => evidence.get(tag).urls.has(link)), tag);
+                if (page === 'core-examples') assert.ok(core.includes(`[${count} PRs](core-examples.md#${tag}-${count}-prs)`));
+              }
+            }
+            assert.deepEqual(seen, new Set([...evidence].filter(([, e]) => e.prs.size >= 3).map(([tag]) => tag)));
+          });
+
           test('shards, samples and label validation', () => {
             const root = fs.mkdtempSync(path.join(os.tmpdir(), 'label-shards-'));
             try {
