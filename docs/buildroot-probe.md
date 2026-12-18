@@ -10,7 +10,7 @@ agent runs.
 Dispatching with `config=buildroot-probe` (dispatch.yml) selects
 `.github/agentic-job/buildroot-probe.toml`, which is `hosted.toml` plus
 `setup.script = "workflow/buildroot-probe.cjs"`; config-test holds the copy.
-Every other dispatch keeps `hosted.toml` and runs no probe. agentic-job runs
+Dispatches that don't select `buildroot-probe` run no probe. agentic-job runs
 the setup script after hardening, as the runner user in the agent's home,
 so the pull lands in the same rootless Podman store the agent later uses.
 

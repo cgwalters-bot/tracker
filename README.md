@@ -76,6 +76,16 @@ comment. A missing or stale approval only fails the run. The approval rules are 
 
 ## Dispatched tools
 
+Ordinary hosted dispatches to `cgwalters-forge/agent-board` select
+[`hosted-agent-board.toml`](.github/agentic-job/hosted-agent-board.toml).
+Ubuntu provides rustup and its command proxies; the caller's setup script
+installs the exact `RUSTUP_TOOLCHAIN` with Clippy and rustfmt in the agent's
+home before the target is checked out. Neither selecting nor installing
+the pin reads the target checkout. Renovate follows agent-board's merged
+`rust-toolchain.toml` and proposes updates here for review. Other targets
+retain the ordinary hosted packages, and explicit experiment configurations
+are unchanged.
+
 Dispatched runs have a staged opt-in to agenthome's `install-tools` through
 the commented `[setup.tools]` in `.github/agentic-job/hosted.toml`, including ast-outline
 and ast-grep. The pin is the API-resolved merge of

@@ -1771,6 +1771,71 @@ fn every_rust_target_gets_rustfmt_and_clippy_with_cargo() {
     );
 }
 
+#[test]
+fn hosted_rust_profile_changes_only_toolchain_setup() {
+    let mut hosted = toml_file("hosted.toml");
+    let mut pinned = toml_file("hosted-agent-board.toml");
+    let env = pinned["sandbox"].as_table_mut().unwrap().remove("env").unwrap();
+    assert_eq!(env.as_table().unwrap().len(), 1);
+    let version = env["RUSTUP_TOOLCHAIN"].as_str().unwrap();
+    assert_eq!(version.split('.').count(), 3);
+    assert!(version.split('.').all(|part| part.parse::<u32>().is_ok()), "{version}");
+
+    let setup = pinned["setup"].as_table_mut().unwrap();
+    let script = setup.remove("script").unwrap();
+    assert_eq!(script.as_str(), Some("workflow/install-rust-toolchain.py"));
+    let repo = "cgwalters-forge/agent-board";
+    assert_eq!(strings(&setup["repo-packages"][repo], repo), ["rustup"]);
+    for config in [&mut pinned, &mut hosted] {
+        config["setup"]["repo-packages"].as_table_mut().unwrap().remove(repo).unwrap();
+    }
+    assert_eq!(pinned, hosted);
+
+    if agentic_job_installed() {
+        let config = agentic_job_ok(&[
+            "config", "--from", &path_of("hosted-agent-board.toml"), "--repo", repo,
+            "--string", "agent.name=fake", "--integer", "limits.timeout-minutes=75", "--boolean", "limits.uncapped=true",
+        ]);
+        let config: toml::Table = config.parse().unwrap();
+        assert_eq!(config["host"]["env"]["RUSTUP_TOOLCHAIN"].as_str(), Some(version));
+        assert_eq!(config["setup"]["script"], script);
+        assert_eq!(strings(&config["setup"]["packages"], "setup.packages"), ["python3-venv", "nftables", "just", "rustup"]);
+    }
+}
+
+#[test]
+fn hosted_rust_setup_uses_the_caller_pin_and_propagates_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let pinned = toml_file("hosted-agent-board.toml");
+    let version = pinned["sandbox"]["env"]["RUSTUP_TOOLCHAIN"].as_str().unwrap();
+    let script = here().join("../..").join(pinned["setup"]["script"].as_str().unwrap());
+    let home = temp_path("rust-home");
+    std::fs::create_dir(&home).unwrap();
+    // A rust-toolchain.toml in the working directory must not steer setup.
+    std::fs::write(home.join("rust-toolchain.toml"), "[toolchain]\nchannel = 'nightly'\n").unwrap();
+    let fake = home.join("rustup");
+    std::fs::write(&fake, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit \"$STATUS\"\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    for status in [0, 17] {
+        let output = Command::new("python3")
+            .arg(&script)
+            .current_dir(&home)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
+            .env("RUSTUP_TOOLCHAIN", version)
+            .env("STATUS", status.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{:?}", output);
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), format!(
+            "toolchain\ninstall\n{version}\n--profile\nminimal\n--component\nclippy\n--component\nrustfmt\n--no-self-update\n"
+        ));
+    }
+}
+
 // Pool settings may name a tier for its automatic pools (tracker#837), so
 // every pool has one; fable's allowance is apart, so only a person spends it.
 #[test]
@@ -1803,21 +1868,26 @@ fn dispatch_passes_the_run_only_a_configuration_from_its_closed_set() {
         &["        type: choice", "        options: [hosted, acp-experiment, buildroot-probe]", "        default: hosted"]
     ));
     let step = step_script("Resolve the runner configuration");
-    let resolve = |config: &str| run_step(&step, &[("CONFIG", config)]).ok();
-    // A normal dispatch leaves the wrapper its default, hosted.toml.
-    for (choice, path) in [
-        ("hosted", ""),
-        ("acp-experiment", ".github/agentic-job/acp-experiment.toml"),
-        ("buildroot-probe", ".github/agentic-job/buildroot-probe.toml"),
+    let resolve = |config: &str, repo: &str| run_step(&step, &[("CONFIG", config), ("REPO", repo)]).ok();
+    const BOARD: &str = "cgwalters-forge/agent-board";
+    // A normal dispatch with no pin leaves the wrapper's default alone.
+    for (choice, repo, path) in [
+        ("hosted", "cgwalters-forge/tracker", ""),
+        ("hosted", "other/agent-board", ""),
+        ("hosted", "cgwalters-forge/agent-board-fork", ""),
+        ("hosted", BOARD, ".github/agentic-job/hosted-agent-board.toml"),
+        ("hosted", "CGWALTERS-FORGE/Agent-Board", ".github/agentic-job/hosted-agent-board.toml"),
+        ("acp-experiment", BOARD, ".github/agentic-job/acp-experiment.toml"),
+        ("buildroot-probe", BOARD, ".github/agentic-job/buildroot-probe.toml"),
     ] {
-        let output = resolve(choice).expect("resolving an allowed config");
+        let output = resolve(choice, repo).expect("resolving an allowed config");
         assert_eq!(output, format!("config={path}\n"));
         if let Some(file) = path.strip_prefix(".github/agentic-job/") {
             assert_egress_off(&toml_file(file), path);
         }
     }
-    for config in ["", "dispatch.toml", ".github/agentic-job/dispatch.toml", "hosted acp-experiment"] {
-        assert_eq!(resolve(config), None, "{config}");
+    for config in ["", "dispatch.toml", "hosted-agent-board", ".github/agentic-job/dispatch.toml", "hosted acp-experiment"] {
+        assert_eq!(resolve(config, BOARD), None, "{config}");
     }
 }
 

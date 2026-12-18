@@ -3776,8 +3776,7 @@ jobs:
           PY
 
   # A pinned Renovate dry run, without network or credentials, over fixture
-  # pins of the actions wrappers (#1953); docs/renovate-canary.md says what
-  # it shows. Renovate is not enabled for them anywhere by this.
+  # pins of the actions wrappers (#1953) and agent-board's Rust toolchain.
   renovate-canary:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -3803,6 +3802,21 @@ jobs:
             env: { ...process.env, GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.com',
               GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.com' } }).trim();
           const wrapper = 'cgwalters-forge/actions/.github/workflows/cgwalters-review.yml';
+          const lookup = (name, repo, ...mounts) => {
+            git(temp, 'init', '-q', '-b', 'main', repo);
+            git(repo, 'add', '-A');
+            git(repo, 'commit', '-q', '-m', 'fixture');
+            // The placeholder token satisfies the manager's check; there is no network to send it to.
+            const run = spawnSync(engine[0], [...engine.slice(1), 'run', '--rm', '--network=none', '--tmpfs', '/tmp:rw,exec',
+              '-v', `${repo}:/repo:ro`, ...mounts, '-w', '/repo',
+              '-e', 'LOG_LEVEL=debug', '-e', 'LOG_FORMAT=json', '-e', 'RENOVATE_PLATFORM=local', '-e', 'RENOVATE_DRY_RUN=lookup',
+              '-e', 'RENOVATE_ONBOARDING=false', '-e', 'RENOVATE_HOST_RULES=[{"hostType":"github","matchHost":"api.github.com","token":"offline-fixture"}]',
+              canary.image], { encoding: 'utf8', maxBuffer: 1 << 28 });
+            assert.equal(run.status, 0, `${name}: renovate exited ${run.status}\n${run.stderr}\n${run.stdout.slice(-4000)}`);
+            const logs = run.stdout.split('\n').filter(Boolean).map(l => JSON.parse(l));
+            assert.deepEqual(logs.filter(l => l.level >= 50).map(l => l.msg), [], `${name}: renovate logged errors`);
+            return logs;
+          };
 
           // The wrappers repository: main is c1..c5 with release tags at c2 and c4,
           // the reviewed checkpoint c4 is also the release branch, and d1 is a
@@ -3861,19 +3875,7 @@ jobs:
               fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
               fs.writeFileSync(path.join(repo, f), text);
             }
-            git(temp, 'init', '-q', '-b', 'main', repo);
-            git(repo, 'add', '-A');
-            git(repo, 'commit', '-q', '-m', 'fixture');
-
-            // The placeholder token satisfies the manager's check; there is no network to send it to.
-            const run = spawnSync(engine[0], [...engine.slice(1), 'run', '--rm', '--network=none', '--tmpfs', '/tmp:rw,exec',
-              '-v', `${repo}:/repo:ro`, '-v', `${upstream}:/fixture/actions:ro`, '-w', '/repo',
-              '-e', 'LOG_LEVEL=debug', '-e', 'LOG_FORMAT=json', '-e', 'RENOVATE_PLATFORM=local', '-e', 'RENOVATE_DRY_RUN=lookup',
-              '-e', 'RENOVATE_ONBOARDING=false', '-e', 'RENOVATE_HOST_RULES=[{"hostType":"github","matchHost":"api.github.com","token":"offline-fixture"}]',
-              canary.image], { encoding: 'utf8', maxBuffer: 1 << 28 });
-            const logs = run.stdout.split('\n').filter(Boolean).map(l => JSON.parse(l));
-            assert.equal(run.status, 0, `${name}: renovate exited ${run.status}\n${run.stderr}\n${run.stdout.slice(-4000)}`);
-            assert.deepEqual(logs.filter(l => l.level >= 50).map(l => l.msg), [], `${name}: renovate logged errors`);
+            const logs = lookup(name, repo, '-v', `${upstream}:/fixture/actions:ro`);
             const found = logs.find(l => l.msg === 'packageFiles with updates').config;
             assert.deepEqual(Object.keys(found), ['github-actions'], `${name}: managers`);
 
@@ -3905,6 +3907,28 @@ jobs:
             console.log(`${name}: ${flattened} proposals as expected; ancestry refuses ${strategy.refused.join(', ') || 'none'}`);
           }
 
+          // Track the target's merged toolchain, not the newest Rust release.
+          const repo = path.join(temp, 'rust-pin');
+          const profile = '.github/agentic-job/hosted-agent-board.toml';
+          const config = JSON.parse(fs.readFileSync('.github/renovate.json', 'utf8'));
+          assert.ok(config.extends.includes('github>cgwalters-forge/actions//renovate/runners'));
+          delete config.extends;
+          // Mirror the runner-label preset's blanket disable without a network fetch.
+          config.packageRules.unshift({ matchPackageNames: ['*'], enabled: false });
+          config.customDatasources['agent-board-rust'].defaultRegistryUrlTemplate = 'file://upstream-rust.toml';
+          fs.mkdirSync(path.join(repo, path.dirname(profile)), { recursive: true });
+          fs.copyFileSync(profile, path.join(repo, profile));
+          const current = /^RUSTUP_TOOLCHAIN = "(\d+)\.(\d+)\.(\d+)"$/m.exec(fs.readFileSync(profile, 'utf8'));
+          const next = `${current[1]}.${current[2]}.${Number(current[3]) + 1}`;
+          fs.writeFileSync(path.join(repo, 'upstream-rust.toml'), `[toolchain]\nchannel = "${next}"\n`);
+          fs.writeFileSync(path.join(repo, 'renovate.json'), JSON.stringify(config));
+          const logs = lookup('rust-pin', repo);
+          const files = logs.find(l => l.msg === 'packageFiles with updates').config.regex;
+          assert.deepEqual(files.map(f => f.packageFile), [profile]);
+          assert.deepEqual(files[0].deps.flatMap(d => d.updates.map(u => u.newValue)), [next]);
+          assert.ok(logs.some(l => /^1 flattened updates found/.test(l.msg)));
+          console.log('rust-pin: the only proposal matches the target toolchain');
+
   # The deployment code may only shrink (#890): a change fails if it adds
   # any file but a workflow, JSON, TOML, markdown or the config test crate's
   # test source and lockfile, or if it grows the
@@ -3914,6 +3938,7 @@ jobs:
   # exact path is excepted, not new application/deployment scripts generally.
   # The #1600 buildroot probe is a setup script, so a file: also excepted.
   # Delete both once the acceptance run in docs/buildroot-probe.md is recorded.
+  # The pinned Rust installer is the only other standalone setup entry point.
   shrink:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -3927,7 +3952,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           added=$(git diff --no-renames --diff-filter=A --name-only "$BASE" HEAD |
-            grep -vE '^workflow/(soak|buildroot-probe)\.cjs$|^\.github/workflows/[^/]+\.ya?ml$|\.(json|toml|md)$|^(LICENSE(-[A-Z]+)?|COPYING)$|^\.github/agentic-job/config-test/(tests/config\.rs|Cargo\.lock)$' || true)
+            grep -vE '^workflow/(soak|buildroot-probe)\.cjs$|^workflow/install-rust-toolchain\.py$|^\.github/workflows/[^/]+\.ya?ml$|\.(json|toml|md)$|^(LICENSE(-[A-Z]+)?|COPYING)$|^\.github/agentic-job/config-test/(tests/config\.rs|Cargo\.lock)$' || true)
           if [ -n "$added" ]; then
             awk '{ print "::error::adds a script file: " $0 }' <<< "$added"
             exit 1

@@ -17,7 +17,8 @@
 # Optional effort=heavy changes only that pool's model; an inherited pool
 # must match AGENT/AGENT_MODEL uniquely. No guessed deployment-model default.
 # The `config` input picks the runner configuration from a closed set too:
-# `hosted` leaves the wrapper's default, `acp-experiment` is the child-agent
+# `hosted` normally leaves the wrapper's default (agent-board has a pinned
+# Rust profile), `acp-experiment` is the child-agent
 # experiment's acp-experiment.toml there, `buildroot-probe` hosted.toml plus
 # a timed buildroot pull before the agent (docs/buildroot-probe.md).
 # Ours too is the standing brief of each kind, profiles/KIND.md there: the
@@ -352,15 +353,20 @@ jobs:
             --fallback-agent "$AGENT" --fallback-model "$AGENT_MODEL" >> "$GITHUB_OUTPUT"
       # The runner configuration's path, from the closed set alone: a path
       # a dispatcher typed could name any file of this repository as the
-      # run's configuration, the bounds files included. Empty for hosted, so
-      # that a normal run's configuration stays the wrapper's default.
+      # run's configuration, the bounds files included. For hosted, switch
+      # only an exact repository match to its caller-pinned toolchain.
       - name: Resolve the runner configuration
         id: config
         env:
           CONFIG: ${{ inputs.config }}
+          REPO: ${{ inputs.repo }}
         run: |
           case "$CONFIG" in
-            hosted) path= ;;
+            hosted)
+              case "${REPO,,}" in
+                cgwalters-forge/agent-board) path=.github/agentic-job/hosted-agent-board.toml ;;
+                *) path= ;;
+              esac ;;
             acp-experiment) path=.github/agentic-job/acp-experiment.toml ;;
             buildroot-probe) path=.github/agentic-job/buildroot-probe.toml ;;
             *) echo "::error::unknown config '${CONFIG}'; expected hosted, acp-experiment or buildroot-probe"; exit 1 ;;

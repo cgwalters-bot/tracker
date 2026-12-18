@@ -1,4 +1,28 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>cgwalters-forge/actions//renovate/runners"]
+  "extends": ["github>cgwalters-forge/actions//renovate/runners"],
+  "packageRules": [
+    {
+      "matchDatasources": ["custom.agent-board-rust"],
+      "enabled": true,
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github\\/agentic-job\\/hosted-agent-board\\.toml$/"],
+      "matchStrings": ["(?:^|\\n)RUSTUP_TOOLCHAIN = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "cgwalters-forge/agent-board",
+      "datasourceTemplate": "custom.agent-board-rust",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "customDatasources": {
+    "agent-board-rust": {
+      "defaultRegistryUrlTemplate": "https://raw.githubusercontent.com/cgwalters-forge/agent-board/main/rust-toolchain.toml",
+      "format": "toml",
+      "transformTemplates": ["{\"releases\": [{\"version\": toolchain.channel}]}"]
+    }
+  }
 }
