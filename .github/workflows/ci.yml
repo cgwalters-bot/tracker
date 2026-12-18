@@ -1200,10 +1200,22 @@ jobs:
             }
           }
 
+          const block = name => workflow.split(`      - name: ${name}\n`)[1].split(/\n      (?:-|#)|\n  # /)[0];
+          for (const job of [execute.split('\n  restart:\n')[0], workflow.split('\n  restart:\n')[1]]) {
+            assert.match(job, /- uses: actions\/checkout@\w+[^\n]*\n        with:\n          ref: \$\{\{ github\.sha \}\}\n          persist-credentials: false/);
+          }
+          assert.ok(fs.existsSync('.github/pass.json'));
+          for (const [name, command] of [['Perform the validated requests', 'execute'],
+            ['Perform the validated artifact requests', 'execute'], ['Restart a stopped pass chain', 'restart']]) {
+            const step = block(name);
+            assert.match(step, /shell: bash\n/);
+            assert.ok(step.includes(`supervise ${command} \\\n`));
+            assert.match(step, /--pass-config \.github\/pass\.json \\\n[^]*\| tee -a "\$GITHUB_STEP_SUMMARY"/);
+          }
+
           // Replay passes through the one supervisor-health artifact, which the
           // health job uploads before any agent starts: every pass keeps its
           // snapshot, and only a sweep an agent starts moves the sweep time.
-          const block = name => workflow.split(`      - name: ${name}\n`)[1].split(/\n      (?:-|#)|\n  # /)[0];
           const order = ['Whether the agent runs', 'Keep the previous sweep time', 'Save health report'].map(name => workflow.indexOf(`      - name: ${name}\n`));
           assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2] && order[2] < workflow.indexOf('\n  agent:\n'));
           assert.match(block('Previous health report'), /--artifact supervisor-health [^]*?--destination "\$RUNNER_TEMP\/previous-health" >> "\$GITHUB_OUTPUT"/);
@@ -1373,20 +1385,28 @@ jobs:
           const value = key => args[args.indexOf(key) + 1];
           assert.deepEqual(args.slice(0, 2), ['supervise', 'execute']);
           assert.equal(value('--supervisor-config'), '.github/supervisor/config.json');
+          assert.equal(value('--pass-config'), '.github/pass.json');
           assert.equal(value('--requests'), process.env.REQUESTS_DIR + '/outputs.jsonl');
           assert.equal(value('--ledger'), process.env.REQUESTS_DIR + '/ledger.json');
           assert.equal(value('--ledger-run'), '41');
-          require('node:fs').writeFileSync(value('--ledger-out'), 'reserved');
-          process.exit(7);
+          const held = process.env.LEASE_HELD === 'true';
+          require('node:fs').writeFileSync(value('--ledger-out'), held ? 'no new writes' : 'reserved');
+          if (held) console.log('Controller lease held; skipping');
+          else process.exit(7);
           `, { mode: 0o700 });
-            const runExecutor = (staged, bootstrap = 'false', runnerTemp = temp) => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', perform], { encoding: 'utf8', env: {
+            const runExecutor = (staged, bootstrap = 'false', runnerTemp = temp, leaseHeld = false) => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', perform], { encoding: 'utf8', env: {
               PATH: process.env.PATH, RUNNER_TEMP: runnerTemp, REQUESTS_DIR: staged.outputs.directory, LEDGER_RUN: staged.outputs['ledger-run'] ?? '', BOOTSTRAP: bootstrap,
-              GITHUB_RUN_NUMBER: '42', GITHUB_STEP_SUMMARY: `${temp}/summary`,
+              GITHUB_RUN_NUMBER: '42', GITHUB_STEP_SUMMARY: `${temp}/summary`, LEASE_HELD: String(leaseHeld),
             } });
             const nextLedger = staged => `${staged.outputs.directory}/next/ledger.json`;
             const failedWrite = runExecutor(ready);
             assert.equal(failedWrite.status, 7, failedWrite.stderr);
             assert.equal(fs.readFileSync(nextLedger(ready), 'utf8'), 'reserved');
+            // A contended lease is a successful skip with a ledger to upload.
+            const skipped = runExecutor(ready, 'false', temp, true);
+            assert.equal(skipped.status, 0, skipped.stderr);
+            assert.match(fs.readFileSync(`${temp}/summary`, 'utf8'), /Controller lease held; skipping/);
+            assert.equal(fs.readFileSync(nextLedger(ready), 'utf8'), 'no new writes');
 
             // Without a ledger, disjoint windows of at most 12 hours cover the three days.
             probe({ [runList]: page('workflow_runs', [run(42)]) });

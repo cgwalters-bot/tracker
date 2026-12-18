@@ -10,6 +10,8 @@
 # artifact executors and keep write caps at zero for one day after the last
 # possible artifact write: the comment log cannot account for the ledger's
 # writes.
+# Applying commands use the pass's controller lease to avoid writes racing
+# an applying pass or promote. agent-board reports contention and skips.
 name: supervisor
 # Its own crons start it; an applying poll also starts a prompt-less health
 # pass when enabled and no run on the default branch is newer than thirty
@@ -434,8 +436,10 @@ jobs:
       issues: read
       actions: read
     steps:
+      # The default-branch commit admitted by health, including pass.json.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       # A GitHub release outage (504s for over an hour on 2026-11-08) must not
       # stop the job: build the same just from crates.io instead.
@@ -468,6 +472,7 @@ jobs:
       - name: Perform the validated requests
         if: ${{ !inputs.bootstrap && vars.SUPERVISOR == 'apply' && vars.SUPERVISOR_HANDBACK != 'artifact' }}
         timeout-minutes: 8
+        shell: bash
         env:
           # PAT: it logs on private cgwalters-forge/operator, writes items in other repositories and posts the org Projects v2 status.
           GH_TOKEN: ${{ secrets.CGWALTERS_BOT_PAT }}
@@ -477,6 +482,7 @@ jobs:
         run: |
           "$RUNNER_TEMP/agent-board/bin/agent-board" supervise execute \
             --config .github/poll/agent-board.json --supervisor-config .github/supervisor/config.json \
+            --pass-config .github/pass.json \
             --pools .github/agentic-job/pools.json --result-url "$RESULT_URL" \
              ${PROFILE_COMMIT:+--profile-commit "$PROFILE_COMMIT"} \
              | tee -a "$GITHUB_STEP_SUMMARY"
@@ -691,6 +697,7 @@ jobs:
           fi
           "$RUNNER_TEMP/agent-board/bin/agent-board" supervise execute \
             --config .github/poll/agent-board.json --supervisor-config .github/supervisor/config.json \
+            --pass-config .github/pass.json \
             --pools .github/agentic-job/pools.json --requests "$REQUESTS_DIR/outputs.jsonl" \
             --ledger "$REQUESTS_DIR/ledger.json" --ledger-run "$LEDGER_RUN" \
             --ledger-out "$next" \
@@ -731,8 +738,10 @@ jobs:
       contents: read
       actions: read
     steps:
+      # The default-branch commit admitted by health, including pass.json.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - id: just
         continue-on-error: true
@@ -758,4 +767,5 @@ jobs:
         run: |
           "$RUNNER_TEMP/agent-board/bin/agent-board" supervise restart \
             --config .github/poll/agent-board.json --supervisor-config .github/supervisor/config.json \
+            --pass-config .github/pass.json \
             | tee -a "$GITHUB_STEP_SUMMARY"
