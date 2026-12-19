@@ -278,12 +278,11 @@ following alone is not approval protection and cannot complete #1237.
 The standing
 instructions for each kind are separate from the brief: `dispatch.yml` puts
 `.github/agentic-job/profiles/KIND.md` before it, so they change by a pull
-request here and a brief says only what this item needs. After the profile
-it puts the one paragraph every kind but review shares on security findings,
-[security-findings.md](../.github/agentic-job/profiles/security-findings.md): a flaw the change
-introduces is an ordinary bug, and one that already existed is reported
-as a withheld one-liner without stopping the task. The review lane reads
-`workflow/review.md`, not the profiles, so it does not get it yet.
+request here and a brief says only what this item needs. Dispatch and
+[`workflow/review.md`](../workflow/review.md) point to agenthome's
+[`security-findings` skill](https://github.com/cgwalters-forge/agenthome/blob/main/skills/security-findings/SKILL.md)
+even on lanes where the wrapper does not install skills. The pinned wrappers
+do not yet forward the `SECURITY_OPENPGP_CERT` repository variable.
 An implement run
 with `claude` or `opencode` also gets agentic-job's skills (its
 `docs/skills.md`): its implement skill carries the procedure, the
