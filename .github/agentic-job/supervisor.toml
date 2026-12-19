@@ -30,6 +30,7 @@ packages = ["python3-venv", "nftables", "just"]
 operators = ["cgwalters@gmail.com"]
 origins = ["https://cgwalters-forge.github.io"]
 watch-item = true
+sample-resources = true
 
 [commit]
 author = "Colin Walters <walters+llm@verbum.org>"

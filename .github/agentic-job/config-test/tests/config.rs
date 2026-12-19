@@ -1820,6 +1820,40 @@ fn buildroot_probe_is_hosted_and_a_setup_script() {
     assert!(!hosted.contains("script ="));
 }
 
+#[test]
+fn hosted_resource_sampling_preserves_v0611_callers() {
+    for file in [
+        "hosted.toml",
+        "acp-experiment.toml",
+        "buildroot-probe.toml",
+        "soak-off.toml",
+        "soak-on.toml",
+        "supervisor.toml",
+    ] {
+        assert_eq!(
+            toml_file(file)["session"]
+                .get("sample-resources")
+                .and_then(toml::Value::as_bool),
+            Some(true),
+            "{file}"
+        );
+    }
+    let mut hosted = toml_file("hosted.toml");
+    hosted
+        .get_mut("session")
+        .unwrap()
+        .as_table_mut()
+        .unwrap()
+        .remove("sample-resources");
+    assert_eq!(toml_file("hosted-v0.6.11.toml"), hosted);
+    for workflow in ["../workflows/retro.yml", "../workflows/weekly-comparison.yml"] {
+        assert!(has_line(
+            &read(workflow),
+            "      config: .github/agentic-job/hosted-v0.6.11.toml"
+        ));
+    }
+}
+
 // A Rust target's run gets the distribution's rustfmt and clippy with cargo
 // (agentic-job 2159c17); acp-experiment.toml's copy is held to hosted.toml above.
 #[test]
@@ -1932,6 +1966,8 @@ fn agentic_job_config_takes_acp_experiment_and_refuses_it_without_the_cap() {
     let stdout = String::from_utf8_lossy(&ok.stdout);
     assert!(has_lines(&stdout, &["[child-agent]", r#"model = "zai-glm-5-3""#, r#"name = "vibe""#]), "{stdout}");
     assert!(has_lines(&stdout, &["[agent.context-windows]", "zai-glm-5-3 = 131072"]), "{stdout}");
+    let resolved: toml::Table = toml::from_str(&stdout).unwrap();
+    assert_eq!(resolved["session"]["sample-resources"].as_bool(), Some(true));
     // `config` allows up to GLM-5.3's documented 1M (1,048,576) and no more.
     let wide = temp_path("wide.toml");
     std::fs::write(&wide, replace_line(&experiment, r#""zai-glm-5-3" = 131072"#, Some(r#""zai-glm-5-3" = 1048577"#))).unwrap();

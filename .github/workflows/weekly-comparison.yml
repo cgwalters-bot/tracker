@@ -60,7 +60,7 @@ jobs:
       outputs: create_pull_request,noop,missing_tool,missing_data
       max-outputs: '1'
       allow: .github/agentic-job/weekly-comparison.toml
-      config: .github/agentic-job/hosted.toml
+      config: .github/agentic-job/hosted-v0.6.11.toml
       agent: ${{ needs.brief.outputs.agent }}
       model: ${{ needs.brief.outputs.model }}
       agent-config-repo: cgwalters-forge/agenthome

@@ -69,7 +69,7 @@ jobs:
       outputs: create_issue,add_comment,noop,missing_tool,missing_data
       max-outputs: '3'
       allow: .github/agentic-job/retro.toml
-      config: .github/agentic-job/hosted.toml
+      config: .github/agentic-job/hosted-v0.6.11.toml
       agent: ${{ needs.brief.outputs.agent }}
       model: ${{ needs.brief.outputs.model }}
       agent-config-repo: cgwalters-forge/agenthome
