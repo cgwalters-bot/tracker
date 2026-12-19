@@ -3845,7 +3845,7 @@ fn review_task_keeps_verdict_short_and_blockers_actionable() {
         "A change to an existing option, enabled or not, keeps the regression bar",
         "A blocker is a concrete defect this diff introduces or makes reachable that makes behavior worse than the base: a material regression in existing behavior, data loss, a security hole, or a confirmed dependency-integrity failure",
         "edge cases in an off-by-default option this PR adds, which nothing in it enables, are follow-ups",
-        "No exemption below, whether a pin bump, a default-off option, a race or a pre-existing gap, ever covers a security hole, data loss or a confirmed dependency-integrity failure this diff introduces or makes reachable, even when the faulty code is unchanged; those always block.",
+        "For in-scope findings, no exemption below, whether a pin bump, a default-off option, a race or a pre-existing gap, ever covers a security hole, data loss or a confirmed dependency-integrity failure this diff introduces or makes reachable, even when the faulty code is unchanged; those always block.",
         "Everything else, unless it is one of the blockers above, is important or a nit, never a blocker: pre-existing gaps, races that need an outside change mid-run, hardening, privacy or robustness the base also lacks",
         "A dependency or pin bump that fixes something and regresses nothing is approved; other findings in the bumped code are follow-ups",
         "The one exception to the rule that a change no worse than the base is approved: a change that does not do its main stated purpose at all, such as a fix that leaves the bug it targets in place, is also a blocker. Partial delivery is a follow-up",
