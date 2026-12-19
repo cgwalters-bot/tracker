@@ -57,7 +57,7 @@ permissions: {}
 # a cap. Move it only with a review of that revision's `supervise` code.
 # session.yml and broker-probe.yml pin the same commit.
 env:
-  AGENT_BOARD_REV: 065c27b9985964784e5266f94ff174d9e01fe007
+  AGENT_BOARD_REV: 2f301d4488dff789e8e71429dd300f9359252fbe
 # Keep whole runs serialized: trigger considers the previous workflow active
 # through execute, even after its agent job ends, so a job-only group would
 # discard manual prompts in that window. With `queue: max` supervisor-agent
