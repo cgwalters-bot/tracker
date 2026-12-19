@@ -3715,6 +3715,8 @@ fn dispatch_pool_selection_gives_an_agent_without_skills_the_full_implement_prof
         assert!(dispatch.contains(&format!("          {var}: ${{{{ {source} }}}}\n")), "{var}");
     }
     let compose_step = step_script("Put the profile before the task");
+    let security_skill = "Load the `security-findings` skill, or if it is not installed, read [the skill in agenthome](https://github.com/cgwalters-forge/agenthome/blob/main/skills/security-findings/SKILL.md).";
+    assert!(read("../../workflow/review.md").lines().any(|line| line == security_skill));
     let run = |kind: &str, skilled: bool| -> Option<String> {
         let skilled = skilled.to_string();
         let composed = run_step(&compose_step, &[("KIND", kind), ("TASK", "the task"), ("SKILLED", &skilled)]).ok()?;
@@ -3727,7 +3729,7 @@ fn dispatch_pool_selection_gives_an_agent_without_skills_the_full_implement_prof
             true => full.as_str(),
             false => kind,
         };
-        format!("{}\n{}\nthe task", profile(name), profile("security-findings"))
+        format!("{}\n{security_skill}\n\nthe task", profile(name))
     };
     // The fallback agent can still lack skills even when no named pool does.
     for skilled in [true, false] {
