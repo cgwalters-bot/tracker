@@ -3822,7 +3822,7 @@ fn workflows_pin_external_dependencies_and_selected_internal_dependencies() {
 // fixture and move both the commit and the version on the same line.
 #[test]
 fn review_wrapper_uses_the_release_pin() {
-    let pin = "cgwalters-forge/actions/.github/workflows/cgwalters-review.yml@078f8ac268019a6801dbbd5de45f131f7f0a070d # main, agentic-job v0.6.24 (actions#368)";
+    let pin = "cgwalters-forge/actions/.github/workflows/cgwalters-review.yml@a2014e41f7f298aa8416dfc0c37ee82460ca7733 # main, agentic-job v0.6.27 (actions#368)";
     let workflow = read("../workflows/review.yml");
     let pinned = workflow.lines().any(|line| {
         let trimmed = line.trim_start();
