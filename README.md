@@ -1594,30 +1594,32 @@ Do not run a controller merely to force that refresh.
 `retro.yml` runs at 08:23 UTC daily, or manually, only on the default branch
 and with repository variable `RETRO=enabled` (unset is off). This opt-in prevents
 an unreviewed daily miner from spending inference and filing duplicate work.
-Set `INFERENCE_URL` to the existing broker address and, for another audience,
-`INFERENCE_AUDIENCE` before enabling; no address is embedded in this caller.
+The wrapper supplies the default inference settings. For a non-default
+`INFERENCE_URL`, set `INFERENCE_AUDIENCE` as well before enabling.
 The workflow selects the `openai` entry of `pools.json` and reads the fixed
 [retro brief](.github/agentic-job/retro.md). It covers the previous 24 hours,
 or seven days for its first completed report, grouping bugs and waste by cause
 with public run/log evidence and the repository that owns the fix.
 
-Unlike the comment-only dispatch wrapper, this research job composes the pinned
-agentic-job policy, sandbox, check and apply jobs directly. The dedicated
+This calls the same reusable workflow as dispatch, in itemless `analysis` mode.
+Its separate register job sets up inference without granting the agent job
+`id-token: write`. The dedicated
 `retro.toml` bounds admit at most three issue creations/comments combined per
 run, only in tracker, with no code changes, PRs, closes or dispatches. Existing
 issues receive evidence comments; new tracker issues enter the pass's normal
 board intake. Deduplication, collection limits and evidence quality are brief
-instructions, not deterministic guarantees. The agent gets only its job's
-read-only token; only apply receives `CGWALTERS_BOT_PAT` in `agent-apply`, so
-new issues have the bot identity that the pass admits for board intake.
+instructions, not deterministic guarantees. The wrapper forwards the bot token
+to policy and apply, but `notify: none` skips policy notifications. Apply uses
+the token in `agent-apply` so new issues have the bot identity the pass admits.
+The agent gets a read-only job token, not the bot token.
 Other repositories' Actions logs/artifacts may be inaccessible with that token,
 including devspace's: reports must state gaps rather than claim full coverage.
 No private-log credential is added. The workflow bounds inference at 150
-requests, the openai pool's budget and 45 policy minutes. Findings and coverage
-also remain in `retro-agent-run` artifacts, including on a noop.
+requests, 45 policy minutes and the openai pool's budget. Findings and
+coverage also remain in `retro-agent-run` artifacts, including on a noop.
 
-Enable only after checking tailnet/broker admission for this new workflow and
-an operator-started smoke run; none was dispatched in its implementation.
+After merging a caller change, use the next scheduled run or a manual run on
+the default branch to verify inference registration, check and apply.
 Unset `RETRO` to stop new runs, and cancel an active run separately if needed.
 
 ## Weekly runs
@@ -1634,24 +1636,28 @@ for both scheduled and manual runs with two sequential calls to
 switch from reports to inference spending and PR publication. Unset it to
 restore reports; cancel outstanding runs separately if needed.
 
-Each target may propose one draft PR (at most two files and 64 KiB), or one
-no-change/missing-data/tool result, checked by `weekly-comparison.toml`.
+Like retro, weekly comparison calls the pinned shared wrapper in itemless
+`analysis` mode. Listing `create_pull_request` explicitly lets the wrapper
+select branch policy so each target may propose one draft PR (at most two
+files and 64 KiB), or one no-change/missing-data/tool result, checked by
+`weekly-comparison.toml`.
 Comments, issue creation, existing-branch pushes and dispatches are not admitted.
 The brief limits changes to comparison documentation, requires immutable source
 links and avoids duplicate open comparison PRs; those content rules are agent
 instructions, not a documentation-path allowlist enforced by check. Ordinary
 protected-file rules still apply. Each run uses the openai pool's budget, 150
-requests and 45 policy minutes. No-op results remain in run artifacts/summaries,
-not long comments on #519. Only apply receives the bot's write token, in
-`agent-apply`; the agent holds only the job's read-only token.
+requests and 45 policy minutes. Like retro, it uses the wrapper's inference
+settings. No-op results remain in run artifacts/summaries,
+not long comments on #519. The wrapper registers inference separately, so
+the agent has a read-only GitHub token and no `id-token: write`. Apply
+publishes with the bot's token in `agent-apply`.
 
 The first project runs still need to refresh agentic-job's
 `docs/background-ghaw.md` and create agent-board's coordination page, linking
 back rather than repeating the run-side comparison. This tracker patch does
-not edit either project or close #972/#519. Before activation, verify the
-pinned v0.6.11 composition (the same as retro), tailnet/broker reachability and
-fork publication with an operator-started smoke run. No variable was changed
-and no live run was started here. `just test-config` checks the offline caller
+not edit either project or close #972/#519. Before activation, verify
+registration, check and fork publication through the pinned wrapper with an
+operator-started smoke run. `just test-config` checks the offline caller
 contract. With the workflow-pinned `agentic-job` on PATH,
 `cargo test --locked --manifest-path .github/agentic-job/config-test/Cargo.toml weekly_comparison_policy -- --ignored`
 exercises its policy/collector/check commands without inference or forge writes.

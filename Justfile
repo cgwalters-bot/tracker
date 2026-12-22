@@ -107,24 +107,19 @@ test-retro:
         }
       }
     }
-    assert.doesNotMatch(workflow, /contents: write|pull-requests: write|actions: write/);
-    assert.doesNotMatch(workflow.split('\n  apply:\n')[0], /secrets\./);
-    assert.match(workflow.split('\n  apply:\n')[1], /SAFE_OUTPUTS_PAT: \$\{\{ secrets.CGWALTERS_BOT_PAT \}\}/);
-    assert.match(workflow, /apply-environment: agent-apply/);
-    const agent = workflow.split('\n  agent:\n')[1].split('\n  check:\n')[0];
-    assert.doesNotMatch(agent, /issues: write/);
-    assert.match(agent, /github-token: \$\{\{ github.token \}\}/);
-    assert.equal((workflow.match(/issues: write/g) || []).length, 1, 'apply alone can write issues');
+    assert.match(workflow, /  run:\n    needs: brief\n    uses: cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job\.yml@3cd156e8e1c0172521f4c95713680ef0eb831554\n/);
+    const [briefJob, call] = workflow.split('\n  run:\n');
+    assert.doesNotMatch(briefJob, /secrets\.|id-token:|: write/);
+    assert.doesNotMatch(call, /^  [\w-]+:|^      (item|item-repo|inference-url|inference-audience|skills):|agent-user|tailscale/m);
+    assert.match(call, /    secrets:\n      SAFE_OUTPUTS_PAT: \$\{\{ secrets.CGWALTERS_BOT_PAT \}\}/);
     assert.match(workflow, /kind: analysis/);
     assert.match(workflow, /outputs: create_issue,add_comment,noop,missing_tool,missing_data\n      max-outputs: '3'/);
     assert.match(workflow, /allow: .github\/agentic-job\/retro.toml/);
+    assert.match(call, /config: .github\/agentic-job\/hosted.toml\n      runner: '"ubuntu-26.04"'/);
     assert.match(workflow, /comment-target: '\*'/);
-    assert.match(workflow, /max-requests: '150'\n      timeout: '45'/);
-    assert.match(workflow, /inference-url: \$\{\{ vars.INFERENCE_URL \}\}/);
+    assert.match(call, /max-requests: '150'\n      timeout: '45'\n      apply-environment: agent-apply\n      notify: none\n      artifact-prefix: retro-/);
     assert.match(workflow, /task: Read .github\/agentic-job\/retro.md/);
     assert.doesNotMatch(workflow, /apply-partial: true|https?:\/\//);
-    const pins = [...workflow.matchAll(/uses: cgwalters-forge\/agentic-job\/.*@([a-f0-9]{40})/g)].map(m => m[1]);
-    assert.deepEqual(pins, Array(6).fill('3f9f6425119b97bb3620a38fe0adc8e79be7dc8e'));
     // Parse the bounds with the standard library; assert the entire write surface.
     const parsed = spawnSync('python3', ['-c', 'import json,tomllib; print(json.dumps(tomllib.load(open(".github/agentic-job/retro.toml","rb"))))'], { encoding: 'utf8' });
     assert.equal(parsed.status, 0, parsed.stderr);

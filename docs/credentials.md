@@ -11,7 +11,7 @@
 
 | Credential | Storage | Holders | Purpose | Blast radius |
 | --- | --- | --- | --- | --- |
-| `CGWALTERS_BOT_PAT` | Organization secret, visible to tracker only, bound to no environment | Direct: poll (pass and pin bump), promote, midstream-sync (already in `agent-apply`), supervisor (including its poll-apply restart), review-send, release-train, weekly-blog, agent-board-pin, broker-probe. Forwarded under its own name by poll-apply to poll's pass. Forwarded as `SAFE_OUTPUTS_PAT`: dispatch, session and supervisor via the actions wrapper; weekly-eval via weekly-comparison and retro both call agentic-job's `apply.yml` directly with `notify: none` | Everything cgwalters-bot does: board and issue writes, forks, pushes, pull requests, promotion | Any tracker workflow on any branch can read it; the main-only guards are per-file `if:` conditions, not enforced. Whatever cgwalters-bot can do, in every repository it reaches |
+| `CGWALTERS_BOT_PAT` | Organization secret, visible to tracker only, bound to no environment | Direct: poll (pass and pin bump), promote, midstream-sync (already in `agent-apply`), supervisor (including its poll-apply restart), review-send, release-train, weekly-blog, agent-board-pin, broker-probe. Forwarded under its own name by poll-apply to poll's pass. Forwarded as `SAFE_OUTPUTS_PAT`: dispatch, retro, session, supervisor and weekly-eval (via weekly-comparison) call the actions wrapper | Everything cgwalters-bot does: board and issue writes, forks, pushes, pull requests, promotion | Any tracker workflow on any branch can read it; the main-only guards are per-file `if:` conditions, not enforced. Whatever cgwalters-bot can do, in every repository it reaches |
 | `APP_PRIVATE_KEY` | Repository secret of tracker | `app-token-check.yml` (in the `github-app` environment) | Mint scoped installation tokens of the org's App (#766, #768) | Any tracker workflow can read the key and mint tokens for every repository the App is installed on. The workflow's comment says it is an environment secret of `github-app`; that environment holds no secrets |
 | octo-sts | Public octo-sts.dev; trust policies in cgwalters-forge/.github (`renovate`, `control-plane`) | poll.yml's `tracker-poll-reads` exchange | Short-lived token for the agent-board branch head and existing tracker pin PR reads only; not `One pass` | Inert: `tracker-poll-reads` has no policy and `POLL_READ_STS_DOMAIN` is unset, so the pin reads still use the PAT |
 | Devspace `SAFE_OUTPUTS_PAT` | Repository secret of devspace, token type unknown | devspace's `agent.yml` explicitly forwards it to the wrapper at `@main` | Apply and wrapper status for devspace runs | The caller can read it outside `agent-apply`, which has no branch policy, and the wrapper code that receives it changes whenever actions' main does |
@@ -90,10 +90,9 @@ poll, verify that the successor run passes the gate without intervention.
    - With that support pinned, route policy-notify and `apply.yml`'s `conclude`
      to a separate credential with only the repositories and permissions
      needed for status. Both run outside the writer environment. Dispatch,
-     session and supervisor go through the actions wrapper.
-     Weekly-eval → weekly-comparison → `apply.yml` and retro → `apply.yml`
-     bypass the wrapper and use `notify: none`. Check the `conclude`
-     missing-data path even with notifications disabled; use the job token for
+     retro, session, supervisor and weekly-comparison go through the actions
+     wrapper. Weekly-comparison and retro both use `notify: none`. Check the
+     `conclude` missing-data path even with notifications disabled; use the job token for
      in-repo status where it suffices, and the narrow status grant wherever
      cross-repo status is needed.
    - Wire `apply.yml` to the new protected environment. [OPERATOR] Store the

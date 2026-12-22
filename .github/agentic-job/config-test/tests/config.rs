@@ -721,6 +721,7 @@ const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const trigger = fs.readFileSync('.github/workflows/weekly-eval.yml', 'utf8');
 const workflow = fs.readFileSync('.github/workflows/weekly-comparison.yml', 'utf8');
+const [beforeCall, call] = workflow.split('\n  run:\n');
 const brief = fs.readFileSync('.github/agentic-job/weekly-comparison.md', 'utf8');
 const guards = [...trigger.matchAll(/    if: \$\{\{ (.*) \}\}/g)].map(m => m[1]);
 assert.equal(guards.length, 2);
@@ -741,19 +742,15 @@ assert.match(trigger, /control app \(cgwalters-forge\/review\)/);
 assert.match(trigger, /uses: \.\/\.github\/workflows\/weekly-comparison.yml/);
 assert.match(trigger.split('\n  docs:\n')[1], /^      SAFE_OUTPUTS_PAT: \$\{\{ secrets.CGWALTERS_BOT_PAT \}\}$/m);
 assert.match(workflow, /group: weekly-comparison-\$\{\{ inputs.repo \}\}\n  cancel-in-progress: false/);
-assert.match(workflow, /task: \$\{\{ needs.brief.outputs.task \}\}/);
-assert.match(workflow, /repo: \$\{\{ inputs.repo \}\}\n      output-repo: \$\{\{ inputs.repo \}\}/);
-assert.match(workflow, /fs.readFileSync\(".github\/agentic-job\/weekly-comparison.md", "utf8"\)/);
-assert.match(workflow, /agent-skills: true/);
-assert.match(workflow, /max-requests: '150'\n      timeout: '45'/);
-assert.match(workflow, /outputs: create_pull_request,noop,missing_tool,missing_data\n      max-outputs: '1'/);
-assert.match(workflow, /notify: none/);
-assert.match(workflow, /artifact-prefix: weekly-\$\{\{ inputs.repo ==/);
-assert.doesNotMatch(workflow.split('\n  apply:\n')[0], /secrets\./);
-assert.match(workflow.split('\n  apply:\n')[1], /SAFE_OUTPUTS_PAT: \$\{\{ secrets.SAFE_OUTPUTS_PAT \}\}/);
-assert.match(workflow, /apply-environment: agent-apply/);
-const pins = [...workflow.matchAll(/uses: cgwalters-forge\/agentic-job\/.*@([a-f0-9]{40})/g)].map(m => m[1]);
-assert.deepEqual(pins, Array(6).fill('3f9f6425119b97bb3620a38fe0adc8e79be7dc8e'));
+assert.deepEqual([...workflow.split('\njobs:\n')[1].matchAll(/^  (\S+):$/gm)].map(m => m[1]), ['brief', 'run']);
+assert.doesNotMatch(beforeCall, /secrets\.|id-token:|: write/);
+assert.match(beforeCall, /fs.readFileSync\("\.github\/agentic-job\/weekly-comparison\.md", "utf8"\)/);
+assert.match(call, /^    needs: brief\n    uses: cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job\.yml@3cd156e8e1c0172521f4c95713680ef0eb831554\n/);
+assert.match(call, /repo: \$\{\{ inputs.repo \}\}\n      kind: analysis\n      skills: true\n      task: \$\{\{ needs.brief.outputs.task \}\}/);
+assert.match(call, /outputs: create_pull_request,noop,missing_tool,missing_data\n      max-outputs: '1'\n      allow: \.github\/agentic-job\/weekly-comparison\.toml/);
+assert.match(call, /max-requests: '150'\n      timeout: '45'\n      apply-environment: agent-apply\n      notify: none/);
+assert.match(call, /artifact-prefix: weekly-\$\{\{ inputs.repo == 'cgwalters-forge\/agentic-job' && 'job' \|\| 'board' \}\}-\n      comment-target: '\*'/);
+assert.match(call, /    secrets:\n      SAFE_OUTPUTS_PAT: \$\{\{ secrets.SAFE_OUTPUTS_PAT \}\}/);
 const parsed = spawnSync('python3', ['-c', 'import json,tomllib; print(json.dumps(tomllib.load(open(".github/agentic-job/weekly-comparison.toml","rb"))))'], { encoding: 'utf8' });
 assert.equal(parsed.status, 0, parsed.stderr);
 assert.deepEqual(JSON.parse(parsed.stdout), { hosts: ['github.com'],
@@ -1989,15 +1986,6 @@ fn workflow_configs_turn_the_egress_proxy_off() {
                 ("soak.yml", "${{ needs.validate.outputs.config }}") => {
                     let source = workflow_query(&path, r#"[.jobs.validate.outputs.config, (.jobs.validate.steps[] | select(.id == "inputs") | .run)]"#);
                     assert_eq!(source, json!(["${{ steps.inputs.outputs.config }}", "node workflow/soak.cjs validate"]), "{workflow}: soak config source");
-                }
-                // secure-host gets a projection of the prepared hosted config.
-                ("retro.yml" | "weekly-comparison.yml", "${{ runner.temp }}/agentic-job-host.toml") => {
-                    let source = workflow_query(&path, r#"[.jobs.agent.steps[] | select(.name == "The host configuration") | .run]"#);
-                    assert_eq!(source, json!([concat!(
-                        "agentic-job config --host --from /var/tmp/agentic-job/config.toml ",
-                        "--string sandbox.env.PATH=/var/tmp/agentic-job:/usr/local/bin:/usr/bin:/bin ",
-                        "> \"$RUNNER_TEMP/agentic-job-host.toml\"",
-                    )]), "{workflow}: generated host config source");
                 }
                 (_, value) => {
                     let file = value.strip_prefix(".github/agentic-job/").unwrap_or_else(|| {
@@ -3791,15 +3779,10 @@ fn workflows_pin_external_dependencies_and_selected_internal_dependencies() {
             // stalls on a second, unversioned `actions/...yml@<commit>`.
             // Keep the shared wrapper immutable at these call sites without
             // hard-coding a SHA that would reject a release train update.
-            let pinned_wrapper = matches!(file.as_str(), "dispatch.yml" | "session.yml" | "supervisor.yml" | "soak.yml")
+            let pinned_wrapper = matches!(file.as_str(), "dispatch.yml" | "session.yml" | "supervisor.yml" | "soak.yml" | "retro.yml" | "weekly-comparison.yml")
                 && uses.split_once('@').is_some_and(|(path, _)| {
                     path == "cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml"
                 });
-            // These callers compose the harness directly: policy/check/apply and the
-            // actions must run at one immutable source revision. Its workflow
-            // test checks that all six pins agree.
-            let composed_piece = matches!(file.as_str(), "retro.yml" | "weekly-comparison.yml")
-                && uses.starts_with("cgwalters-forge/agentic-job/");
             // The App token action receives an App private key: pinned, so the
             // code holding the key moves only by a reviewed change here.
             let key_handler = uses.starts_with("cgwalters-forge/actions/app-token@");
@@ -3811,7 +3794,7 @@ fn workflows_pin_external_dependencies_and_selected_internal_dependencies() {
             ) {
                 continue;
             }
-            let ok = match uses.starts_with(&owner) && file != "review.yml" && !pinned_wrapper && !composed_piece && !key_handler {
+            let ok = match uses.starts_with(&owner) && file != "review.yml" && !pinned_wrapper && !key_handler {
                 true => is_ref(uses, |rev| rev == "main"),
                 false => is_ref(uses, is_commit),
             };
