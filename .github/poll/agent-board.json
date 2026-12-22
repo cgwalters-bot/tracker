@@ -20,7 +20,8 @@
     "cgwalters-forge/agenthome",
     "cgwalters-forge/forge-infra",
     "cgwalters-forge/cgwalters-forge.github.io",
-    "cgwalters-forge/atomic-linux-sandbox"
+    "cgwalters-forge/atomic-linux-sandbox",
+    "cgwalters-forge/forge-agent-infra"
   ],
   "fixPools": ["claude", "openai"],
   "toilFixPool": "openai",

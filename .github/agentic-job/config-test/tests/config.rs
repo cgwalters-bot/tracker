@@ -1464,6 +1464,7 @@ const REPOS: &[Repo] = &{
         owned("cgwalters-forge/review"), owned("cgwalters-forge/actions"), owned("cgwalters-forge/agenthome"),
         owned("cgwalters-forge/misctool"), owned("cgwalters-forge/runner-bcvk"), owned("cgwalters-forge/forge-infra"),
         owned("cgwalters-forge/cgwalters-forge.github.io"), owned("cgwalters-forge/atomic-linux-sandbox"),
+        owned("cgwalters-forge/forge-agent-infra"),
         owned("cgwalters-forge/new-tool-x"),
         midstream("cgwalters-forge/composefs-rs"), midstream("cgwalters-forge/bootc"), midstream("cgwalters-forge/bcvk"),
         midstream("cgwalters-forge/rpm-ostree"), midstream("cgwalters-forge/anaconda"), midstream("cgwalters-forge/ostree"),
@@ -3253,11 +3254,12 @@ fn the_bounds_admit_each_repository_by_name_or_metadata() {
     const OWNED: [bool; 6] = [true, false, true, false, true, true];
     const MIDSTREAM: [bool; 6] = [false, true, false, true, true, true];
     const NONE: [bool; 6] = [false; 6];
-    for (repo, expected) in [
+    let rows = [
         ("cgwalters-forge/tracker", OWNED), ("cgwalters-forge/agentic-job", OWNED), ("cgwalters-forge/agent-board", OWNED),
         ("cgwalters-forge/review", OWNED), ("cgwalters-forge/actions", OWNED), ("cgwalters-forge/agenthome", OWNED),
         ("cgwalters-forge/misctool", OWNED), ("cgwalters-forge/runner-bcvk", OWNED), ("cgwalters-forge/forge-infra", OWNED),
         ("cgwalters-forge/cgwalters-forge.github.io", OWNED), ("cgwalters-forge/atomic-linux-sandbox", OWNED),
+        ("cgwalters-forge/forge-agent-infra", OWNED),
         ("cgwalters-forge/new-tool-x", [true, false, false, false, true, true]),
         ("cgwalters-forge/composefs-rs", MIDSTREAM), ("cgwalters-forge/bootc", MIDSTREAM), ("cgwalters-forge/bcvk", MIDSTREAM),
         ("cgwalters-forge/rpm-ostree", MIDSTREAM), ("cgwalters-forge/anaconda", MIDSTREAM), ("cgwalters-forge/ostree", MIDSTREAM),
@@ -3270,11 +3272,12 @@ fn the_bounds_admit_each_repository_by_name_or_metadata() {
         ("bootc-dev/gh-agentic-workflows", [false, false, true, false, true, false]),
         ("bootc-dev/homebrew-bcvk", [false, false, true, false, false, false]),
         ("composefs/composefs-rs", [false, false, true, false, false, false]),
-    ] {
+    ];
+    for (repo, expected) in rows {
         let got = files.map(|file| admits(file, known(repo)));
         assert_eq!(got, expected, "{repo}: {files:?}");
     }
-    assert_eq!(REPOS.len(), 29, "every repository has a row above");
+    assert_eq!(REPOS.len(), rows.len(), "every repository has a row above");
 }
 
 #[test]

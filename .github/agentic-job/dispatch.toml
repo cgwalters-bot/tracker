@@ -78,7 +78,8 @@ missing_data = { max = 1 }
 # workflow wait for the operator's approval, as misctool does.
 repos = ["cgwalters-forge/agentic-job", "cgwalters-forge/agent-board", "cgwalters-forge/tracker", "cgwalters-forge/review", "cgwalters-forge/actions", "cgwalters-forge/agenthome", "cgwalters-forge/misctool", "cgwalters-forge/runner-bcvk",
   "cgwalters-forge/forge-infra", "cgwalters-forge/atomic-linux-sandbox", "cgwalters-forge/cgwalters-forge.github.io", "cgwalters-forge/.github",
-  "cgwalters-forge/secure-host", "cgwalters-forge/workflow-compiler", "cgwalters-forge/base-images"]
+  "cgwalters-forge/secure-host", "cgwalters-forge/workflow-compiler", "cgwalters-forge/base-images",
+  "cgwalters-forge/forge-agent-infra"]
 # README.md too: a docs run there is refused otherwise (cgwalters-forge/agent-board#49).
 # And every other name on agentic-job's default protected list, by the
 # operator's decision (21 Oct): a blocked manifest or lockfile meant a run
