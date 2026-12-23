@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cgwalters-forge/agentic-job
-          ref: 4c8a7f3104f1e90be1f889aab8466ef2b3262644 # v0.6.30, matching dispatch.yml's run wrapper
+          ref: 0d49e64a20f6bf0292cb51546078a471d16ccfaf # v0.6.31, matching dispatch.yml's run wrapper
           path: _dispatch-policy
           persist-credentials: false
       - name: Install the pinned policy binary by verified source digest
@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_REPOSITORY: cgwalters-forge/agentic-job
           # Select the tagged release verifier, still bound to the checkout SHA.
-          WORKFLOW_IDENTITY: '{"workflow_ref":"cgwalters-forge/agentic-job/.github/workflows/policy.yml@refs/tags/v0.6.30"}'
+          WORKFLOW_IDENTITY: '{"workflow_ref":"cgwalters-forge/agentic-job/.github/workflows/policy.yml@refs/tags/v0.6.31"}'
         run: |
           WORKFLOW_SHA=$(git -C _dispatch-policy rev-parse HEAD)
           export WORKFLOW_SHA

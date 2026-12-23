@@ -238,7 +238,7 @@ jobs:
     needs: review-gate
     if: ${{ inputs.kind == 'review' }}
     # Immutable wrapper, not a release tag.
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@1723b5b6de3ddfbe29fbdd75ee88e74732bef0a6
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@6493866de27367abf800e5be41b9e62508a33f0b
     permissions:
       contents: read
       issues: write
@@ -463,7 +463,7 @@ jobs:
         timeout-minutes: 1
         with:
           repository: cgwalters-forge/agentic-job
-          ref: 4c8a7f3104f1e90be1f889aab8466ef2b3262644 # v0.6.30, matching CI and the run wrapper
+          ref: 0d49e64a20f6bf0292cb51546078a471d16ccfaf # v0.6.31, matching CI and the run wrapper
           path: _dispatch-policy
           persist-credentials: false
       - name: Install the pinned fix comment evaluator
@@ -474,7 +474,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_REPOSITORY: cgwalters-forge/agentic-job
           # Select the tagged release verifier, still bound to the checkout SHA.
-          WORKFLOW_IDENTITY: '{"workflow_ref":"cgwalters-forge/agentic-job/.github/workflows/policy.yml@refs/tags/v0.6.30"}'
+          WORKFLOW_IDENTITY: '{"workflow_ref":"cgwalters-forge/agentic-job/.github/workflows/policy.yml@refs/tags/v0.6.31"}'
         run: |
           WORKFLOW_SHA=$(git -C _dispatch-policy rev-parse HEAD)
           export WORKFLOW_SHA
@@ -577,7 +577,7 @@ jobs:
     needs: profile
     if: ${{ inputs.kind != 'review' }}
     # Keep the fix comment evaluator and CI policy on the same release.
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@1723b5b6de3ddfbe29fbdd75ee88e74732bef0a6
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@6493866de27367abf800e5be41b9e62508a33f0b
     # The most any job of the wrapper has: its agent job takes the reads and
     # the identity token, its policy and apply calls the comment writes.
     permissions:

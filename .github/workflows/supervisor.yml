@@ -360,7 +360,7 @@ jobs:
   agent:
     needs: health
     if: ${{ (vars.SUPERVISOR == 'preview' || vars.SUPERVISOR == 'apply') && needs.health.outputs.act == 'true' && !inputs.bootstrap }}
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@1723b5b6de3ddfbe29fbdd75ee88e74732bef0a6 # main, agentic-job v0.6.30 (actions#370)
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@6493866de27367abf800e5be41b9e62508a33f0b # main, agentic-job v0.6.31 (actions#370)
     permissions:
       contents: read
       issues: write
