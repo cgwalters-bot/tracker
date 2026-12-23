@@ -41,18 +41,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: just build-supervisor-agent-board
-      # Today's policy on PATH, so just test checks the current bounds for real.
+      # Put the deployed run policy on PATH to test the current bounds.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cgwalters-forge/agentic-job
-          ref: 597ef5d517f7141584dad949e29ca3b35b82b212 # v0.6.24, already deployed by dispatch.yml's run wrapper
+          ref: 4c8a7f3104f1e90be1f889aab8466ef2b3262644 # v0.6.30, matching dispatch.yml's run wrapper
           path: _dispatch-policy
           persist-credentials: false
       - name: Install the pinned policy binary by verified source digest
         env:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_REPOSITORY: cgwalters-forge/agentic-job
+          # Select the tagged release verifier, still bound to the checkout SHA.
+          WORKFLOW_IDENTITY: '{"workflow_ref":"cgwalters-forge/agentic-job/.github/workflows/policy.yml@refs/tags/v0.6.30"}'
         run: |
+          WORKFLOW_SHA=$(git -C _dispatch-policy rev-parse HEAD)
+          export WORKFLOW_SHA
           bash _dispatch-policy/secure-host/binary.sh get --out "$RUNNER_TEMP/dispatch-policy-bin"
           echo "$RUNNER_TEMP/dispatch-policy-bin" >> "$GITHUB_PATH"
       # Mandatory real resolver/policy replay at the incident's immutable pins.
