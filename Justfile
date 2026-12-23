@@ -1099,7 +1099,7 @@ test-review-caller:
     for (const name of ['profile', 'run']) assert.ok(job(name).includes(`if: ${expression("inputs.kind != 'review'")}`));
     for (const [name, needs] of [['review', 'review-gate'], ['run', 'profile']]) assert.match(job(name), new RegExp(`^    needs: ${needs}$`, 'm'));
     const review = job('review');
-    assert.match(review, /^    uses: cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job.yml@078f8ac268019a6801dbbd5de45f131f7f0a070d$/m);
+    assert.match(review, /^    uses: cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job.yml@1723b5b6de3ddfbe29fbdd75ee88e74732bef0a6$/m);
     const withBlock = review.split('    with:\n')[1].split('    #')[0];
     assert.deepEqual(withBlock.trim().split('\n').map(line => line.trim().split(':')[0]), ['kind', 'repo', 'item', 'head', 'pool', 'task']);
     for (const key of ['repo', 'item', 'head', 'pool']) assert.ok(withBlock.includes(`${key}: ${expression(`inputs.${key}`)}`));
@@ -1237,7 +1237,7 @@ test-review-caller:
 test-review-wrapper actions:
     #!/usr/bin/env bash
     set -euo pipefail; cd -- "$1"
-    [[ $(git rev-parse HEAD) == 078f8ac268019a6801dbbd5de45f131f7f0a070d ]] || { echo 'expected the actions checkout at the review pin (078f8ac)' >&2; exit 1; }
+    [[ $(git rev-parse HEAD) == 1723b5b6de3ddfbe29fbdd75ee88e74732bef0a6 ]] || { echo 'expected the actions checkout at the review pin (1723b5b)' >&2; exit 1; }
     target=$(mktemp -d); trap 'rm -rf -- "$target"' EXIT
     node --test .github/workflows/cgwalters-agentic-job.test.mjs
     cargo test --locked --manifest-path lint/Cargo.toml --target-dir "$target" --test review_wrapper
