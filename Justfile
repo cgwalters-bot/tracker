@@ -1098,13 +1098,13 @@ test-review-caller:
     for (const name of ['review-gate', 'review']) assert.ok(job(name).includes(`if: ${expression("inputs.kind == 'review'")}`));
     for (const name of ['profile', 'run']) assert.ok(job(name).includes(`if: ${expression("inputs.kind != 'review'")}`));
     for (const [name, needs] of [['review', 'review-gate'], ['run', 'profile']]) assert.match(job(name), new RegExp(`^    needs: ${needs}$`, 'm'));
-    const review = job('review');
-    assert.match(review, /^    uses: cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job.yml@1723b5b6de3ddfbe29fbdd75ee88e74732bef0a6$/m);
+    const review = job('review'), { review_call: pin } = JSON.parse(fs.readFileSync('.github/forge-sync/repos.json', 'utf8'));
+    const wrapper = /^    uses: (cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job\.yml@[0-9a-f]{40})$/m;
+    assert.deepEqual([review, job('run')].map(text => wrapper.exec(text)?.[1]), [pin, pin]);
     const withBlock = review.split('    with:\n')[1].split('    #')[0];
     assert.deepEqual(withBlock.trim().split('\n').map(line => line.trim().split(':')[0]), ['kind', 'repo', 'item', 'head', 'pool', 'task']);
     for (const key of ['repo', 'item', 'head', 'pool']) assert.ok(withBlock.includes(`${key}: ${expression(`inputs.${key}`)}`));
     assert.doesNotMatch(review.replace(/^ *#.*$/gm, ''), /secrets:|inherit|SAFE_OUTPUTS_PAT|INFERENCE_API_KEY|AGENT_MODEL|pools\.json|needs\.profile/);
-    assert.match(job('run'), /^    uses: cgwalters-forge\/actions\/\.github\/workflows\/cgwalters-agentic-job.yml@1723b5b6de3ddfbe29fbdd75ee88e74732bef0a6$/m);
     assert.match(job('run'), /SAFE_OUTPUTS_PAT: \$\{\{ secrets.CGWALTERS_BOT_PAT \}\}/);
     assert.match(dispatch, /      head:\n[^]*?        type: string\n        default: ''/);
     const gateJob = job('review-gate');
@@ -1236,8 +1236,8 @@ test-review-caller:
 # Manual owning-layer tests from a read-only checkout of the review pin.
 test-review-wrapper actions:
     #!/usr/bin/env bash
-    set -euo pipefail; cd -- "$1"
-    [[ $(git rev-parse HEAD) == 1723b5b6de3ddfbe29fbdd75ee88e74732bef0a6 ]] || { echo 'expected the actions checkout at the review pin (1723b5b)' >&2; exit 1; }
+    set -euo pipefail; pin=$(jq -er '.review_call | capture("@(?<sha>[0-9a-f]{40})$").sha' .github/forge-sync/repos.json); cd -- "$1"
+    [[ $(git rev-parse HEAD) == "$pin" ]] || { echo "expected the actions checkout at the review pin (${pin:0:7})" >&2; exit 1; }
     target=$(mktemp -d); trap 'rm -rf -- "$target"' EXIT
     node --test .github/workflows/cgwalters-agentic-job.test.mjs
     cargo test --locked --manifest-path lint/Cargo.toml --target-dir "$target" --test review_wrapper

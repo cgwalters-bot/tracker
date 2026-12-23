@@ -88,7 +88,7 @@ jobs:
     needs: review-gate
     if: ${{ inputs.kind == 'review' }}
     # Immutable wrapper, not a release tag.
-    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@1723b5b6de3ddfbe29fbdd75ee88e74732bef0a6
+    uses: cgwalters-forge/actions/.github/workflows/cgwalters-agentic-job.yml@6493866de27367abf800e5be41b9e62508a33f0b
     permissions:
       contents: read
       issues: write
