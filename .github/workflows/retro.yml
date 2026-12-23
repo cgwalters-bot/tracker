@@ -10,7 +10,7 @@ on:
 permissions: {}
 # The agent-board commit that resolves the pool, reviewed here as poll.yml's.
 env:
-  AGENT_BOARD_REV: 2f301d4488dff789e8e71429dd300f9359252fbe
+  AGENT_BOARD_REV: 229fed162ddb200a89cfa4e0f4c889e27065fa13
 concurrency:
   group: retro
   cancel-in-progress: false
