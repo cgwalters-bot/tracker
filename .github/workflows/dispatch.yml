@@ -86,7 +86,7 @@ permissions: {}
 # The agent-board commit that resolves the pool, a revision reviewed here
 # like the pass's in poll.yml, never agent-board's moving branch.
 env:
-  AGENT_BOARD_REV: 2f301d4488dff789e8e71429dd300f9359252fbe
+  AGENT_BOARD_REV: 486e8aa5e4a6ced4cefd6d5723b0c6e8cf908c51
 concurrency:
   group: dispatch-${{ inputs.kind }}-${{ inputs.repo }}-${{ inputs.item }}
   cancel-in-progress: false
